@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="sr-Latn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trener iz ugla</title>
+<meta name="claude:search" content="Trener iz ugla je alat za video-analizu kik-boks tehnike. Snimiš ili izabereš snimak runde, a stranica prati položaj tela i vraća izveštaj: gard, stav, direkti, kroše i udarci nogom, sa greškama označenim na snimku. Izgleda kao sudijski bodovni list sa vremenskom trakom runde. Drugi nazivi: kickboxing technique analyzer, analiza udaraca, pose tracking trener.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='8' height='16' fill='%23C8102E'/%3E%3Crect x='8' width='8' height='16' fill='%231B4FD6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{ /* scorecard: cool paper, ink, blue corner = action, red corner = fault. Single column, round strip is the centrepiece. */
+  --paper:#F1F3F4; --surface:#FFFFFF; --ink:#10151B; --muted:#5A6672; --line:#D5DADF;
+  --accent:#1B4FD6; --on-accent:#FFFFFF; --accent-soft:#E3EBFD;
+  --crit:#C8102E; --crit-soft:#FBE4E8; --good:#177245; --good-soft:#DDF1E6; --warn:#9A6400; --warn-soft:#F7EBCF;
+  --display:'Big Shoulders Display','Arial Narrow','Roboto Condensed',sans-serif;
+  --body:'Barlow',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){ :root:not([data-theme="light"]){
+  --paper:#0E1217; --surface:#171C23; --ink:#ECEFF2; --muted:#98A3AF; --line:#2A323C;
+  --accent:#6E9BFF; --on-accent:#0B1220; --accent-soft:#1A2742;
+  --crit:#FF5A6E; --crit-soft:#3A1820; --good:#45C98A; --good-soft:#12301F; --warn:#E9B44C; --warn-soft:#33270E;
+  color-scheme:dark; } }
+:root[data-theme="dark"]{
+  --paper:#0E1217; --surface:#171C23; --ink:#ECEFF2; --muted:#98A3AF; --line:#2A323C;
+  --accent:#6E9BFF; --on-accent:#0B1220; --accent-soft:#1A2742;
+  --crit:#FF5A6E; --crit-soft:#3A1820; --good:#45C98A; --good-soft:#12301F; --warn:#E9B44C; --warn-soft:#33270E;
+  color-scheme:dark; }
+
+/* The video stage sits on arbitrary footage, so its colours are fixed, not themed. */
+:root{ --stage-bg:#000000; --stage-ink:#FFFFFF; --stage-scrim:rgba(0,0,0,.62); --stage-fault:#FF2D46;
+  --stage-max:60vh; --gutter:16px;
+  --sk-green:#3FCF8E; --sk-red:#FF2D46; --sk-blue:#6E9BFF;
+  --live-up:#11804F; --live-down:#D0142F; --live-neutral:rgba(16,21,27,.72); }
+
+/* ---------- base ---------- */
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;
+  overflow-x:hidden;overflow-wrap:break-word}
+h1,h2,h3,p,ol,ul,dl,dd,figure{margin:0}
+ol,ul{padding:0;list-style:none}
+h1,h2,h3{text-wrap:balance}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+.muted{color:var(--muted)}
+.small{font-size:13px;line-height:1.4}
+.num{font-family:var(--display);font-variant-numeric:tabular-nums}
+
+.app{max-width:760px;margin:0 auto;padding:0 var(--gutter) 48px;min-height:100%}
+
+/* ---------- header ---------- */
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px;
+  border-bottom:1px solid var(--line);margin-bottom:24px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.mark{flex:none;width:10px;height:14px;background:linear-gradient(90deg,var(--crit) 0 50%,var(--accent) 50% 100%)}
+.wordmark{font-family:var(--display);font-weight:800;font-size:20px;line-height:1;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
+.textbtn{min-height:44px;padding:0 4px 0 12px;background:none;border:0;color:var(--accent);font-weight:600;white-space:nowrap}
+.textbtn:hover{text-decoration:underline;text-underline-offset:3px}
+
+/* ---------- type ---------- */
+.label{font-family:var(--display);font-weight:700;font-size:13px;line-height:1.2;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.h2{font-family:var(--display);font-weight:800;font-size:20px;line-height:1.1;letter-spacing:.04em;text-transform:uppercase;
+  border-top:2px solid var(--ink);padding-top:10px;margin-bottom:16px}
+.block{margin-top:40px}
+
+/* ---------- buttons ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 20px;border-radius:4px;
+  font-weight:600;font-size:16px;line-height:1.2;text-align:center;border:1px solid transparent;cursor:pointer;
+  -webkit-user-select:none;user-select:none;text-decoration:none}
+.btn-primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn-secondary{background:var(--surface);color:var(--accent);border-color:var(--line)}
+.btn-secondary:hover{border-color:var(--accent)}
+.btn-primary:hover{filter:brightness(1.08)}
+label.btn:has(input:focus-visible){outline:3px solid var(--accent);outline-offset:2px}
+.btn-sm{min-height:44px;padding:0 14px;font-size:16px}
+.btn-block{display:flex;width:100%}
+
+/* ---------- home ---------- */
+.hero h1{font-family:var(--display);font-weight:800;font-size:44px;line-height:1.1;text-transform:uppercase;letter-spacing:.01em} /* 1.1: room for the carons of Š, Č, Ž */
+.hero p{margin-top:14px;color:var(--muted);max-width:34em}
+
+.controls{margin-top:32px;display:grid;gap:24px}
+.field .label{display:block;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{position:relative;display:inline-flex}
+.chip span{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:4px;
+  background:var(--surface);font-weight:500;cursor:pointer;white-space:nowrap}
+.chip input:checked + span{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chip input:focus-visible + span{outline:3px solid var(--accent);outline-offset:2px}
+.chip span:hover{border-color:var(--accent)}
+.hint{margin-top:8px;font-size:13px;color:var(--muted)}
+
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:359px){ .actions{grid-template-columns:1fr} }
+.privacy{margin-top:10px;font-size:13px;color:var(--muted)}
+
+details.settings{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+details.settings summary{display:flex;align-items:center;justify-content:space-between;min-height:48px;cursor:pointer;
+  font-weight:600;list-style:none}
+details.settings summary::-webkit-details-marker{display:none}
+details.settings summary::after{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+  transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s}
+details.settings[open] summary::after{transform:rotate(225deg) translate(-2px,-2px)}
+.settings-body{padding:4px 0 20px;display:grid;gap:20px}
+.radios{display:flex;flex-wrap:wrap;gap:8px}
+.check{display:flex;align-items:flex-start;gap:12px;min-height:44px;cursor:pointer}
+.check input{flex:none;width:22px;height:22px;margin:11px 0 0;accent-color:var(--accent)}
+.check span{padding-top:9px}
+.check input:disabled + span{color:var(--muted)}
+.note{margin-top:6px;font-size:13px;color:var(--muted)}
+
+.rows > li{border-top:1px solid var(--line)}
+.rows > li:last-child{border-bottom:1px solid var(--line)}
+.tips li{padding:12px 0}
+.tips b{font-weight:600}
+
+.hist{padding:12px 0;display:grid;gap:2px}
+.hist-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.hist-date{font-weight:600}
+.hist-drill{font-size:13px;color:var(--muted)}
+.hist-stats{font-family:var(--display);font-weight:700;font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.hist-fix{font-size:13px;color:var(--muted)}
+.hist-fix::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;background:var(--crit);vertical-align:1px}
+
+.example{border:1px dashed var(--line);border-radius:6px;padding:16px;background:transparent}
+.example-head{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.tag{display:inline-block;font-family:var(--display);font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;
+  padding:2px 8px;border:1px solid var(--muted);border-radius:3px;color:var(--muted);line-height:1.3}
+.example .fix{margin-top:12px}
+.example-note{margin-top:12px;font-size:13px;color:var(--muted)}
+
+.foot-note{margin-top:40px;font-size:13px;color:var(--muted);max-width:40em}
+
+/* ---------- stage ---------- */
+.stage-wrap{background:var(--stage-bg);border-radius:4px;overflow:hidden;display:flex;justify-content:center}
+.stage{position:relative;overflow:hidden;--ar:1.7778;aspect-ratio:var(--ar);width:100%;
+  width:min(100%, calc(var(--stage-max) * var(--ar)));max-height:var(--stage-max)}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage video{object-fit:contain;background:var(--stage-bg)}
+.caption{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;
+  background:var(--stage-scrim);color:var(--stage-ink);font-weight:600;font-size:16px;line-height:1.25}
+.cap-chip{font-size:13px;font-weight:600;padding:1px 8px;border-radius:3px;border:1px solid var(--stage-fault);color:var(--stage-ink);background:rgba(255,45,70,.35)}
+.cap-chip.ok{border-color:rgba(255,255,255,.6);background:transparent}
+
+/* ---------- work ---------- */
+.work-panel{margin-top:20px}
+.status{font-weight:600;font-variant-numeric:tabular-nums}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:10px}
+.bar > span{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
+.bar.indet > span{width:30%!important;animation:indet 1.2s ease-in-out infinite}
+@keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+.counters{display:flex;gap:32px;margin-top:20px}
+.counter .num{display:block;font-weight:800;font-size:44px;line-height:1}
+.counter .label{margin-top:4px;display:block}
+.work-note{margin-top:20px;font-size:13px;color:var(--muted)}
+.errpanel{margin-top:20px;background:var(--crit-soft);border-left:3px solid var(--crit);padding:16px;border-radius:2px;display:grid;gap:14px;justify-items:start}
+
+/* ---------- report ---------- */
+.meta{color:var(--muted);font-size:16px}
+.figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.fig-num{font-family:var(--display);font-weight:800;font-size:72px;line-height:.9;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.01em}
+.fig-num small{font-size:.5em;font-weight:700;margin-left:2px;letter-spacing:0}
+.fig .label{margin-top:8px;display:block;color:var(--ink)}
+.fig-cap{font-size:13px;color:var(--muted);line-height:1.3}
+@media (max-width:599px){ .fig-num{font-size:56px} }
+
+.warnings{display:grid;gap:8px;margin-top:20px}
+.warning{background:var(--warn-soft);border-left:3px solid var(--warn);padding:12px 14px;border-radius:2px}
+
+.fixes{display:grid;gap:12px}
+.fix{display:grid;grid-template-columns:44px minmax(0,1fr);gap:4px 12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:16px 16px 18px}
+.fix-num{font-family:var(--display);font-weight:800;font-size:56px;line-height:.85;font-variant-numeric:tabular-nums}
+.fix h3{font-size:20px;font-weight:600;line-height:1.25}
+.rate{display:flex;align-items:center;gap:12px;margin-top:6px;color:var(--crit);font-weight:500}
+.rate-text{flex:none;max-width:70%}
+.minibar{flex:1;min-width:40px;max-width:160px;height:4px;background:var(--crit-soft);border-radius:2px;overflow:hidden}
+.minibar > span{display:block;height:100%;background:var(--crit)}
+.fix-dl{margin-top:14px;display:grid;gap:10px}
+.fix-dl dt{font-family:var(--display);font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.fix-dl dd{margin-top:1px}
+.fix .btn{margin-top:16px}
+.goodpanel{background:var(--good-soft);border-left:3px solid var(--good);padding:14px 16px;border-radius:2px;font-weight:500}
+
+.runda{background:var(--paper)}
+.runda-inner{padding-bottom:8px}
+@media (max-width:760px){
+  :root{--stage-max:42vh}
+  @supports (height:1dvh){ :root{--stage-max:42dvh} }
+  #view-work{--stage-max:58vh}
+  @supports (height:1dvh){ #view-work{--stage-max:58dvh} }
+  .runda{position:sticky;top:0;z-index:5;padding-top:8px;border-bottom:1px solid var(--line)}
+}
+.player{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.pbtn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 9px;
+  border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-weight:600;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pbtn:hover{border-color:var(--accent)}
+.pbtn svg{width:16px;height:16px;fill:currentColor}
+#btn-speed{min-width:56px}
+#btn-zoom{color:var(--accent)}
+#btn-whole{color:var(--accent)}
+.ptime{position:absolute;top:8px;left:8px;padding:3px 8px;border-radius:10px;background:var(--stage-scrim);color:var(--stage-ink);
+  font-family:var(--display);font-weight:700;font-size:16px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+#view-work .ptime{display:none}
+.ptime .muted{font-weight:700}
+
+.strip{display:block;width:100%;height:72px;margin-top:6px;touch-action:manipulation;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.strip.static{cursor:default}
+.strip .s-grid{stroke:var(--line);stroke-width:1}
+.strip .s-base{stroke:var(--ink);stroke-width:1.5}
+.strip .s-lbl{fill:var(--muted);font-family:var(--display);font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
+.strip .s-clean{stroke:var(--ink);stroke-width:2}
+.strip .s-fault{stroke:var(--crit);stroke-width:2}
+.strip .s-sel{stroke:var(--accent);stroke-width:4}
+.strip .s-range{fill:var(--accent-soft)}
+.strip .s-head{stroke:var(--accent);stroke-width:1.5}
+.legend{margin-top:2px;font-size:13px;color:var(--muted)}
+.legend + .legend{margin-top:0}
+.readout{display:grid;grid-template-columns:minmax(0,34fr) minmax(0,41fr) minmax(0,25fr);gap:8px;align-items:center;
+  height:28px;margin-top:6px;padding:0 2px;font-family:var(--body);font-size:13px;font-weight:600;line-height:1;
+  font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line)}
+.ro{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap;overflow:hidden}
+.ro-l{color:var(--muted)}
+.ro-v{color:var(--ink)}
+.ro-dot{flex:none;width:8px;height:8px;border-radius:50%;border:1.5px solid var(--muted);background:transparent}
+.ro-dot.g{background:var(--sk-green);border-color:var(--sk-green)}
+.ro-dot.r{background:var(--sk-red);border-color:var(--sk-red)}
+.ro-dot.b{background:var(--sk-blue);border-color:var(--sk-blue)}
+
+.events .ev{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:12px;align-items:baseline;width:100%;min-height:52px;
+  padding:12px 8px 12px 12px;background:none;border:0;text-align:left;position:relative}
+.events .ev:hover{background:var(--surface)}
+.events li.sel .ev::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--accent)}
+.events li.sel{background:var(--surface)}
+.ev-time{font-family:var(--display);font-weight:700;font-size:20px;font-variant-numeric:tabular-nums;line-height:1.1}
+.ev-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px}
+.ev-name{font-weight:600}
+.ev-tags{display:flex;flex-wrap:wrap;gap:6px}
+.fchip{display:inline-block;font-size:13px;line-height:1.3;font-weight:600;padding:2px 8px;border-radius:3px;background:var(--crit-soft);color:var(--crit);white-space:nowrap}
+.clean{font-size:13px;font-weight:600;color:var(--good)}
+.events .empty{padding:12px 0}
+.ev-detail{padding:0 12px 14px calc(4.6em + 24px);display:grid;gap:12px}
+.ev-fault b{display:block;font-weight:600}
+.ev-fault .m{font-size:13px;color:var(--crit)}
+.ev-fault .c{margin-top:2px}
+@media (max-width:420px){ .ev-detail{padding-left:12px} }
+
+.gs-row{display:grid;grid-template-columns:minmax(0,1fr) 28% 3.2em;gap:12px;align-items:center;min-height:48px;padding:8px 0}
+.gs-bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.gs-bar > span{display:block;height:100%}
+.gs-val{font-family:var(--display);font-weight:700;font-size:20px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lv-good{background:var(--good)} .lv-warn{background:var(--warn)} .lv-crit{background:var(--crit)}
+.tx-good{color:var(--good)} .tx-warn{color:var(--warn)} .tx-crit{color:var(--crit)}
+
+.report-end .foot-note{margin-top:0}
+.w-example{width:41.7%}
+.report-end{margin-top:40px}
+.report-end .btn{margin-top:20px}
+
+@media (min-width:600px){
+  .hero h1{font-size:72px}
+  .fix{grid-template-columns:56px minmax(0,1fr);padding:20px 20px 22px}
+  .fix-num{font-size:72px}
+}
+/* ---------- live ---------- */
+.btn-live{margin-bottom:12px;min-height:56px;font-size:20px;font-family:var(--display);font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+#view-live{--stage-max:min(68vh, calc(100vh - 244px))}
+@supports (height:1dvh){ #view-live{--stage-max:min(68dvh, calc(100dvh - 244px))} }
+#view-live .ptime, #view-live .caption{display:none!important}
+#view-work .lv, #view-report .lv{display:none!important}
+.stage.mirror video{transform:scaleX(-1)}
+.lv{position:absolute;color:var(--stage-ink);pointer-events:none;font-family:var(--display);font-variant-numeric:tabular-nums}
+.lv-fps{top:74px;left:12px;font-family:var(--body);font-size:13px;font-weight:600;padding:2px 6px;border-radius:3px;background:var(--stage-scrim);opacity:.85;white-space:nowrap}
+.lv-clock{top:10px;left:10px;font-weight:800;font-size:44px;line-height:1;padding:4px 14px 6px;border-radius:30px;background:var(--stage-scrim)}
+.lv-count{top:10px;right:10px;display:flex;flex-direction:column;align-items:center;padding:4px 14px 6px;border-radius:12px;background:var(--stage-scrim)}
+.lv-count b{font-weight:800;font-size:44px;line-height:1}
+.lv-count small{font-family:var(--body);font-size:13px;font-weight:600;letter-spacing:.02em}
+.live-last{display:flex;align-items:center;gap:12px;height:52px;padding:0 4px 0 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.live-last-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--display);font-weight:800;
+  font-size:26px;line-height:1.1;text-transform:uppercase;letter-spacing:.02em}
+.live-last.waiting .live-last-name{font-family:var(--body);font-weight:500;font-size:16px;text-transform:none;letter-spacing:0;color:var(--muted)}
+.live-last-chip{flex:none;font-weight:600;font-size:16px;line-height:1.2;padding:6px 12px;border-radius:4px;color:#FFFFFF;background:var(--live-down);white-space:nowrap}
+.live-last-chip.ok{background:var(--live-up)}
+.live-last.flash{animation:lastflash .6s ease-out}
+@keyframes lastflash{from{background:var(--accent-soft);box-shadow:inset 4px 0 0 var(--accent)}to{background:transparent;box-shadow:inset 4px 0 0 transparent}}
+.lv-countdown{inset:0;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:clamp(120px,40vw,240px);line-height:1;
+  background:rgba(0,0,0,.35);text-shadow:0 2px 12px rgba(0,0,0,.5)}
+.lv-band{left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr}
+.lv-half{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6px 4px 8px;background:var(--live-neutral)}
+.lv-half small{font-size:16px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;line-height:1.1}
+.lv-half b{font-size:36px;font-weight:800;line-height:1;text-transform:uppercase;letter-spacing:.03em}
+.lv-half.up{background:var(--live-up)}
+.lv-half.down{background:var(--live-down)}
+.live-panel{margin-top:16px;display:grid;gap:14px}
+.live-hint{font-weight:500}
+.live-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.live-actions > :first-child{grid-column:1 / -1;min-height:56px;font-size:20px}
+.live-run{grid-template-columns:2fr 1fr}
+.live-run > :first-child{grid-column:auto}
+.btn-toggle[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
+.btn-toggle[aria-pressed="false"]{color:var(--muted);text-decoration:line-through}
+.precise{margin-top:10px}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><span class="wordmark">Trener iz ugla</span></div>
+    <button type="button" id="btn-top" class="textbtn" hidden>Nova runda</button>
+  </header>
+
+  <main>
+    <!-- ============ HOME ============ -->
+    <section id="view-home" aria-labelledby="home-title">
+      <div class="hero">
+        <h1 id="home-title">Snimi rundu. Vidi šta da popraviš.</h1>
+        <p>Aplikacija prati tvoje zglobove na snimku i kaže gde ti pada gard, koji udarac ne završavaš i šta da vežbaš sledeći put.</p>
+      </div>
+
+      <div class="controls">
+        <div class="field" role="radiogroup" aria-labelledby="lbl-drill">
+          <span class="label" id="lbl-drill">Šta vežbaš</span>
+          <div class="chips" id="drill-chips"></div>
+          <p class="hint" id="drill-hint"></p>
+        </div>
+
+        <div class="field" role="radiogroup" aria-labelledby="lbl-stance">
+          <span class="label" id="lbl-stance">Stav</span>
+          <div class="chips" id="stance-chips"></div>
+        </div>
+
+        <div>
+          <button type="button" class="btn btn-primary btn-block btn-live" id="btn-live" hidden>Uživo</button>
+          <div class="actions">
+            <label class="btn btn-primary" for="file-record">Snimi rundu<input type="file" id="file-record" class="vh" accept="video/*" capture="environment"></label>
+            <label class="btn btn-secondary" for="file-pick">Izaberi snimak<input type="file" id="file-pick" class="vh" accept="video/*"></label>
+          </div>
+          <p class="privacy">Do 3 minuta. Snimak ostaje na tvom telefonu, ništa se ne šalje.</p>
+          <p class="privacy" id="live-note" hidden>Praćenje uživo radi u samostalnoj verziji, van Claude-a.</p>
+        </div>
+
+        <details class="settings" id="settings">
+          <summary>Podešavanja</summary>
+          <div class="settings-body">
+            <div class="field" role="radiogroup" aria-labelledby="lbl-model">
+              <span class="label" id="lbl-model">Model</span>
+              <div class="radios">
+                <label class="chip"><input type="radio" class="vh" name="model" id="model-full" value="full"><span>Precizno</span></label>
+                <label class="chip"><input type="radio" class="vh" name="model" id="model-lite" value="lite"><span>Brzo</span></label>
+              </div>
+              <p class="note" id="model-note"></p>
+            </div>
+            <div>
+              <label class="check" for="opt-gpu"><input type="checkbox" id="opt-gpu"><span>Ubrzanje preko grafičkog čipa (probno)</span></label>
+              <p class="note" id="gpu-note" hidden>Na ovom uređaju ubrzanje nije radilo, pa je isključeno.</p>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="block">
+        <h2 class="h2">Kako da snimiš</h2>
+        <ul class="rows tips">
+          <li><b>Rastojanje.</b> Telefon na oko 3 metra, u visini kuka, naslonjen i miran.</li>
+          <li><b>Kadar.</b> Celo telo, od glave do stopala, i kad ispružiš nogu ili ruku.</li>
+          <li><b>Ugao.</b> Stani u poluprofil, oko 45° prema kameri. Tako se vide i gard i rotacija.</li>
+          <li><b>Scena.</b> Dobro svetlo, sam u kadru, odeća koja se razlikuje od pozadine.</li>
+        </ul>
+      </div>
+
+      <div class="block" id="history-block" hidden>
+        <h2 class="h2">Prošle runde</h2>
+        <ul class="rows" id="history-list"></ul>
+      </div>
+
+      <div class="block" id="example-block">
+        <h2 class="h2">Primer izveštaja</h2>
+        <div class="example" aria-label="Primer izveštaja, nisu tvoji podaci">
+          <div class="example-head"><span class="tag">primer</span><span class="small muted">Ovako izgleda izveštaj posle runde.</span></div>
+          <svg class="strip static" id="example-strip" aria-hidden="true"></svg>
+          <p class="legend">gore: ruke · dole: noge · crveno: greška</p>
+          <div class="fix" aria-hidden="true">
+            <div class="fix-num">1</div>
+            <div>
+              <h3>Druga ruka pada dok udaraš</h3>
+              <div class="rate"><span class="rate-text">u 5 od 12 direkata</span><span class="minibar"><span class="w-example"></span></span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="foot-note">Ne prepoznajem aperkat, koleno i klinč. Ocene su procena sa jedne kamere: koristi ih kao drugi par očiju, ne kao sudiju.</p>
+    </section>
+
+    <!-- ============ WORK ============ -->
+    <section id="view-work" hidden aria-label="Analiza snimka">
+      <div id="work-stage-slot">
+        <div class="stage-wrap" id="stage-wrap">
+          <div class="stage" id="stage">
+            <video id="video" playsinline muted preload="auto"></video>
+            <canvas id="overlay" aria-hidden="true"></canvas>
+            <span class="ptime" id="p-time">0:00,0</span>
+            <div class="caption" id="caption" hidden><span id="cap-name"></span><span id="cap-chip" class="cap-chip"></span></div>
+            <span class="lv lv-fps" id="lv-fps" hidden>0 sl/s</span>
+            <span class="lv lv-clock" id="lv-clock" hidden>0:00</span>
+            <span class="lv lv-count" id="lv-count-box" hidden><b id="lv-count">0</b><small>udaraca</small></span>
+            <div class="lv lv-countdown" id="lv-countdown" hidden aria-live="assertive">5</div>
+            <div class="lv lv-band" id="lv-band" hidden>
+              <div class="lv-half" id="lv-lead"><small>Prednja</small><b>–</b></div>
+              <div class="lv-half" id="lv-rear"><small>Zadnja</small><b>–</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="work-panel" id="work-panel">
+        <p class="status" id="work-status" aria-live="polite">Pripremam snimak…</p>
+        <div class="bar" id="work-bar-wrap"><span id="work-bar"></span></div>
+        <div class="counters" id="counters" hidden>
+          <div class="counter"><span class="num" id="cnt-frames">0</span><span class="label">sličica</span></div>
+          <div class="counter"><span class="num" id="cnt-miss">0</span><span class="label">bez tela</span></div>
+        </div>
+        <p class="work-note">Analiza traje otprilike koliko i snimak, na sporijim telefonima i duže. Drži ekran uključen.</p>
+      </div>
+      <div class="errpanel" id="work-error" role="alert" hidden>
+        <p id="work-error-msg"></p>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-back">Nazad</button>
+      </div>
+    </section>
+
+    <!-- ============ LIVE ============ -->
+    <section id="view-live" hidden aria-label="Praćenje uživo">
+      <div id="live-stage-slot"></div>
+      <div class="live-panel">
+        <div id="live-loading">
+          <p class="status" id="live-status" aria-live="polite">Pokrećem kameru…</p>
+          <div class="bar" id="live-bar-wrap"><span id="live-bar"></span></div>
+        </div>
+        <p class="live-hint" id="live-hint" hidden>Stani tako da ti se vidi celo telo, od glave do stopala.</p>
+        <div class="live-actions" id="live-pre" hidden>
+          <button type="button" class="btn btn-primary" id="btn-live-start">Počni</button>
+          <button type="button" class="btn btn-secondary" id="btn-live-flip">Okreni kameru</button>
+          <button type="button" class="btn btn-secondary" id="btn-live-back">Nazad</button>
+        </div>
+        <div class="live-last" id="live-last" hidden aria-live="polite">
+          <span class="live-last-name" id="live-last-name">Čekam prvi udarac</span>
+          <span class="live-last-chip" id="live-last-chip" hidden></span>
+        </div>
+        <div class="live-actions live-run" id="live-run" hidden>
+          <button type="button" class="btn btn-primary" id="btn-live-stop">Stop</button>
+          <button type="button" class="btn btn-secondary btn-toggle" id="btn-live-sound" aria-pressed="true">Zvuk</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ REPORT ============ -->
+    <section id="view-report" hidden aria-labelledby="report-title">
+      <h1 class="vh" id="report-title">Izveštaj runde</h1>
+      <p class="meta" id="r-meta"></p>
+      <button type="button" class="btn btn-secondary btn-sm precise" id="btn-precise" hidden>Preciznija analiza snimka</button>
+      <div class="figures">
+        <div class="fig"><div class="fig-num" id="f-strikes">0</div><span class="label">Udaraca</span></div>
+        <div class="fig"><div class="fig-num"><span id="f-clean">0</span><small id="f-clean-u">%</small></div><span class="label">Čistih</span></div>
+        <div class="fig"><div class="fig-num"><span id="f-guard">0</span><small id="f-guard-u">%</small></div><span class="label">Gard</span><span class="fig-cap">vremena gore</span></div>
+      </div>
+      <div class="warnings" id="r-warnings"></div>
+
+      <div class="block" id="r-fixes-block">
+        <h2 class="h2" id="r-fixes-title">Tri stvari za sledeću rundu</h2>
+        <ol class="fixes" id="r-fixes"></ol>
+      </div>
+      <div class="block" id="r-clean" hidden><p class="goodpanel">Čista runda. Nisam našao grešku koja se ponavlja.</p></div>
+
+      <div class="block" id="runda-anchor">
+        <h2 class="h2">Runda</h2>
+      </div>
+      <div class="runda" id="runda">
+        <div class="runda-inner">
+          <div id="report-stage-slot"></div>
+          <div class="player">
+            <button type="button" class="pbtn" id="btn-play" aria-label="Pusti"></button>
+            <button type="button" class="pbtn" id="btn-speed" aria-label="Brzina">0,5×</button>
+            <button type="button" class="pbtn" id="btn-whole" hidden>Cela runda</button>
+            <button type="button" class="pbtn" id="btn-zoom" aria-pressed="true" hidden>Ceo kadar</button>
+          </div>
+          <div class="readout" id="readout" hidden>
+            <span class="ro"><i class="ro-dot" id="ro1-dot"></i><span class="ro-l" id="ro1-l"></span><span class="ro-v" id="ro1-v"></span></span>
+            <span class="ro"><i class="ro-dot" id="ro2-dot"></i><span class="ro-l" id="ro2-l"></span><span class="ro-v" id="ro2-v"></span></span>
+            <span class="ro"><i class="ro-dot" id="ro3-dot" hidden></i><span class="ro-l" id="ro3-l"></span><span class="ro-v" id="ro3-v"></span></span>
+          </div>
+          <svg class="strip" id="strip" role="img" aria-label="Vremenska traka runde" tabindex="0"></svg>
+        </div>
+      </div>
+      <p class="legend" id="legend-strip">Traka: gore ruke, dole noge, crveno greška.</p>
+      <p class="legend" id="legend-skeleton">Kostur: zeleno ruka gore, crveno ruka nisko, plavo ud koji udara.</p>
+
+      <div class="block">
+        <h2 class="h2">Udarci</h2>
+        <ul class="rows events" id="r-events"></ul>
+      </div>
+
+      <div class="block" id="r-gs-block">
+        <h2 class="h2">Gard i stav</h2>
+        <ul class="rows" id="r-gs"></ul>
+      </div>
+
+      <div class="report-end">
+        <p class="foot-note">Ne prepoznajem aperkat, koleno i klinč. Ocene su procena sa jedne kamere: koristi ih kao drugi par očiju, ne kao sudiju.</p>
+        <button type="button" class="btn btn-primary btn-block" id="btn-new">Nova runda</button>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
