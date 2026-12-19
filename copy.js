@@ -35,6 +35,7 @@ export function eventName(ev) {
     case 'front_kick': return `Front kik ${limb}`;
     case 'round_kick': return `${ev.level === 'low' ? 'Lou kik' : ev.level === 'high' ? 'Haj kik' : 'Midl kik'} ${limb}`;
     case 'spin_kick': return `Udarac iz okreta ${limb}`;
+    case 'punch': return `Udarac ${limb} rukom`;
     default: return `Udarac nogom ${limb}`;
   }
 }
@@ -48,10 +49,11 @@ export const KIND_PLURAL = {
   round_kick: ['kružni udarac', 'kružna udarca', 'kružnih udaraca'],
   kick: ['udarac nogom', 'udarca nogom', 'udaraca nogom'],
   spin_kick: ['udarac iz okreta', 'udarca iz okreta', 'udaraca iz okreta'],
+  punch: ['udarac rukom', 'udarca rukom', 'udaraca rukom'],
 };
 export const KIND_SHORT = {
   jab: 'Prednji direkt', cross: 'Zadnji direkt', hook: 'Kroše',
-  front_kick: 'Front kik', round_kick: 'Kružni udarac', kick: 'Udarac nogom', spin_kick: 'Udarac iz okreta',
+  front_kick: 'Front kik', round_kick: 'Kružni udarac', kick: 'Udarac nogom', spin_kick: 'Udarac iz okreta', punch: 'Udarac rukom',
 };
 
 /** Srpska množina: plural(5, ['udarac','udarca','udaraca']) → "udaraca". */

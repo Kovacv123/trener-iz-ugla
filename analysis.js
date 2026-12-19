@@ -39,6 +39,32 @@ export const CONFIG = {
     holdTol: 6,           // °; tPeak = first frame within this of the maximum (held extension); 3° is inside the noise
   },
 
+  arm: {
+    // Round 8: one arm-strike detector (elbow peaks + wrist-speed bursts), classified by where the forearm points.
+    mergeGap: 0.25,       // s; candidates of the same arm this close are one strike
+    clusterMax: 0.6,      // s; a cluster never spans more than this
+    teFrom: -0.1,         // s; extension moment te = max raw reach in [tp + teFrom, tp + teTo]
+    teTo: 0.25,
+    elbowWin: 0.1,        // s; elbow = raw max over te ± this
+    straightAz: 40,       // ° forearm within this of the facing direction → straight
+    straightElbow: 95,    // ° … with at least this elbow reading
+    elbowRise: 20,        // ° … that rose at least this much over its median in [tp + baseFrom, tp + baseTo]
+    straightReach: 0.6,   // … reach at te at least this
+    reachRise: 0.15,      // … and reach rose this much over its median in [tp + baseFrom, tp + baseTo]
+    elbowPeakAz: 60,      // ° an elbow-peak candidate (≥ 130°) is a straight unless faAz ≥ this
+    hookAz: 55,           // ° forearm at least this far across the facing direction → hook
+    hookInward: 0.5,      // faIn at the hook's peak ≥ this: forearm points across the body (keeps the hook past the aim test)
+    hookElbowMin: 50,     // ° elbow at the hook's peak raise
+    hookElbowMax: 135,
+    uppercutElev: 55,     // ° forearm rising steeper than this → neither straight nor hook ('punch')
+    uppercutElevMin: 30,  // ° … or rising steeper than this AND
+    upperFold: 70,        // ° … more than this steeper than the upper arm (folded upward at the elbow), while
+                          //   the elbow never straightens (raw max < straight.peakMin; a jab sampled mid-way
+                          //   also shows the fold, but straightens within 0.1 s)
+    depthMax: 0.5,        // |Δz| / |wrist − shoulder| at te ≥ this: elbow angle untrusted (extension, hook_angle n/a)
+    startFrac: 0.3,       // reach timing: tStart/tEnd where reach crosses base + startFrac·(peak − base)
+  },
+
   hook: {
     speedMin: 3.0,        // shoulder-widths/s, wrist speed relative to shoulder mid (spec 4.0: realistic
                           //   synthetic hooks peak at 4.4–4.8, so 4.0 misses about half of them at 15 fps)
@@ -398,6 +424,13 @@ function derive(fr, t, pts) {
   };
   // aim[s]: horizontal angle between where the head faces and shoulder→wrist; raw (no fill), NaN without a face
   const aim = { L: F(), R: F() };
+  // forearm direction (raw): faAz = horizontal angle from the facing direction, faElev = elevation above horizontal;
+  // armDepth = |Δz| / |wrist − shoulder| (≥ 0.5: the arm points > 30° out of the image plane)
+  const faAz = { L: F(), R: F() }, faElev = { L: F(), R: F() }, armDepth = { L: F(), R: F() };
+  // faIn: share of the forearm's horizontal direction pointing across the body toward the other side (+1 = fully
+  // inward, as a hook's; −1 = outward, as an arm flung out to the side)
+  const faIn = { L: F(), R: F() };
+  const uaElev = { L: F(), R: F() };   // elevation of the upper arm (elbow − shoulder)
   const U = new Array(n).fill(null);        // trunk axis per frame
   const rel = { L: new Array(n).fill(null), R: new Array(n).fill(null) }; // wrist − shoulderMid
   const faceA = [];
@@ -416,6 +449,25 @@ function derive(fr, t, pts) {
         const S0 = P(sh[s], i), W0 = P(J.wrist[s], i);
         if (S0 && W0) raw2aim(aim, s, i, face, sub(W0, S0));
       }
+    }
+    // facing: perpendicular to the shoulder line (cross(up, R − L), forward by anatomy), turned to agree with the
+    // face, plus the face direction; whichever is available
+    let fwd = sL && sR ? unit([-(sR[2] - sL[2]), 0, sR[0] - sL[0]]) : null;
+    if (fwd && face && dot(fwd, face) < 0) fwd = scl(fwd, -1);
+    const facing = fwd && face ? unit(add(fwd, face)) : fwd || face;
+    for (const s of SIDES) {
+      const S0 = P(sh[s], i), E0 = P(J.elbow[s], i), W0 = P(J.wrist[s], i);
+      if (E0 && W0) {
+        const fa = sub(W0, E0), hz = Math.hypot(fa[0], fa[2]);
+        faElev[s][i] = Math.atan2(-fa[1], hz) * DEG;
+        if (facing && hz > 1e-6) faAz[s][i] = angleBetween(facing, [fa[0], 0, fa[2]]);
+        if (sL && sR && hz > 1e-6) {
+          const lat = unit([sL[0] - sR[0], 0, sL[2] - sR[2]]);   // toward the body's left
+          if (lat) faIn[s][i] = ((s === 'L' ? -1 : 1) * (fa[0] * lat[0] + fa[2] * lat[2])) / hz;
+        }
+      }
+      if (S0 && W0) { const d = sub(W0, S0), l = len(d); if (l > 1e-6) armDepth[s][i] = Math.abs(d[2]) / l; }
+      if (S0 && E0) { const ua = sub(E0, S0); uaElev[s][i] = Math.atan2(-ua[1], Math.hypot(ua[0], ua[2])) * DEG; }
     }
     if (u) raw.lean[i] = angleBetween(u, [0, -1, 0]);
     if (sL && sR) raw.shYaw[i] = Math.atan2(sR[2] - sL[2], sR[0] - sL[0]) * DEG;
@@ -462,6 +514,23 @@ function derive(fr, t, pts) {
       raw.wspeed[s][i] = len(sub(r[b], r[a])) / (t[b] - t[a]) / SW;
     }
   }
+  // Burst speed for strike candidates: the larger one-sided difference to an adjacent frame (raw). At 10 fps a
+  // jab is out and back in ~3 samples, and the central difference spans 0.2 s, i.e. most of the movement, so it
+  // averages the burst away; the one-sided difference uses the frames actually available.
+  const wburst = { L: F(), R: F() };
+  for (const s of SIDES) {
+    const r = rel[s];
+    for (let i = 0; i < n; i++) {
+      if (!r[i]) continue;
+      let v = NaN;
+      if (i > 0 && r[i - 1] && t[i] - t[i - 1] <= g) v = len(sub(r[i], r[i - 1])) / (t[i] - t[i - 1]) / SW;
+      if (i < n - 1 && r[i + 1] && t[i + 1] - t[i] <= g) {
+        const w = len(sub(r[i + 1], r[i])) / (t[i + 1] - t[i]) / SW;
+        if (!(v >= w)) v = w;
+      }
+      wburst[s][i] = v;
+    }
+  }
 
   // smoothing: unwrap angles, median of 3, fill short holes
   const dts = [];
@@ -494,6 +563,7 @@ function derive(fr, t, pts) {
   S.ankleDy = Float64Array.from(raw.lift.L, (v) => Math.abs(v) * LL);
   S.rawKnee = raw.knee;
   S.aim = aim;
+  Object.assign(S, { faAz, faElev, faIn, uaElev, armDepth, wburst, rawReach: raw.reach });
   return { S, SW, TL, ARM, THIGH, LL, FU, P };
 }
 
@@ -573,64 +643,6 @@ function detectStraights(t, S, side) {
 }
 
 const overlaps = (a0, a1, b0, b1) => a0 <= b1 && b0 <= a1;
-
-function detectHooks(t, S, side, drill, straights, kicks) {
-  const C = CONFIG.hook, V = S.wspeed[side], R = S.raise[side], E = S.elbow[side], n = t.length;
-  const isDrill = drill === 'hook';
-  const raiseMin = isDrill ? C.raiseMinDrill : C.raiseMin;
-  const riseMin = isDrill ? C.riseMinDrill : C.riseMin;
-  const elbowMax = isDrill ? C.elbowMaxDrill : C.elbowMax;
-  const cands = [];
-  const usual = median(R);
-  for (let i = 1; i < n - 1; i++) {
-    const v = V[i];
-    if (!(v >= C.speedMin) || !(v >= V[i - 1]) || !(v > V[i + 1])) continue;
-    const tp = t[i];
-    if (straights.some((p) => p.side === side && overlaps(p.tStart, p.tEnd, tp - C.straightClear, tp + C.straightClear))) continue;
-    if (kicks.some((k) => overlaps(k.tStart, k.tEnd, tp - C.kickClear, tp + C.kickClear))) continue;
-    const base = medianOver(t, R, tp + C.baseFrom, tp + C.baseTo);
-    if (!fin(base)) continue;
-    const pk = maxOver(t, R, tp + C.raiseFrom, tp + C.raiseTo);
-    if (pk.index < 0 || !(pk.value >= raiseMin) || !(pk.value - base >= riseMin)) continue;
-    if (!(pk.value - usual >= riseMin)) continue;
-    // both arms going up together is not a hook (extension of ANALYSIS-2 §6 to hooks)
-    const Ro = S.raise[OTHER[side]];
-    const baseO = medianOver(t, Ro, tp + C.baseFrom, tp + C.baseTo);
-    const pkO = maxOver(t, Ro, tp + C.raiseFrom, tp + C.raiseTo).value;
-    if (pkO - baseO >= riseMin) continue;
-    const e = E[pk.index];
-    if (!(e >= C.elbowMin && e <= elbowMax)) continue;
-    const ip = pk.index;
-    // median, not min (ANALYSIS-2 says min): a swing out to the side passes through 0° on its way back across
-    // the front, so the min accepts the balance swing in real clip a (min 3°, median 52°).
-    const aim = statOver(t, S.aim[side], t[ip] + C.aimFrom, t[ip] + C.aimTo, median);
-    if (aim > C.aimMax) continue;       // swung out sideways, not at what the head faces (NaN passes)
-    if (kneeUp(t, S, t[ip])) continue;  // balance while a knee is up
-    let is = -1, earliest = ip;
-    for (let k = ip - 1; k >= 0 && t[ip] - t[k] <= C.startBack + 1e-9; k--) {
-      if (!fin(R[k])) break;
-      earliest = k;
-      if (R[k] <= base + C.startTol) { is = k; break; }
-    }
-    if (is < 0) is = earliest;
-    let ie = -1, latest = ip;
-    for (let k = ip + 1; k < n && t[k] - t[ip] <= C.endWait + 1e-9; k++) {
-      if (!fin(R[k])) break;
-      latest = k;
-      if (R[k] <= base + C.endTol) { ie = k; break; }
-    }
-    if (ie < 0) ie = latest;
-    cands.push({
-      limb: 'arm', side, type: 'hook', iStart: is, iPeak: ip, iEnd: ie,
-      tStart: t[is], tPeak: t[ip], tEnd: t[ie], speed: v, base, peakRaise: pk.value, aim,
-    });
-  }
-  // one hook per arm per minGap: keep the fastest
-  cands.sort((a, b) => b.speed - a.speed);
-  const kept = [];
-  for (const c of cands) if (!kept.some((k) => Math.abs(k.tPeak - c.tPeak) < C.minGap)) kept.push(c);
-  return kept.sort((a, b) => a.tPeak - b.tPeak);
-}
 
 /** Lift episodes of one leg: { is, ie (last index), ip, peak, returned, returnKnown }. */
 function liftSegments(t, L, LP) {
@@ -803,22 +815,180 @@ function kneeUp(t, S, tp) {
   return v.length > 0 && Math.max(...v) > B.kneeLiftMax;   // no usable knee → skip the check
 }
 
-/** Straight-punch filters: direction, both arms at once, arm held out for balance during a kick. */
-function filterStraights(t, S, cands, kicks) {
-  const C = CONFIG.straight;
-  const both = cands.filter((p) => cands.some((q) => q.side !== p.side && Math.abs(q.tPeak - p.tPeak) <= C.bothArms));
-  return cands.filter((p) => {
+/** Hook shape around tp (the raise conditions of the old hook detector). null when it is not hook-shaped. */
+function hookShape(t, S, side, tp, drill) {
+  const C = CONFIG.hook, A = CONFIG.arm, R = S.raise[side], E = S.elbow[side], n = t.length;
+  const isDrill = drill === 'hook';
+  const raiseMin = isDrill ? C.raiseMinDrill : C.raiseMin;
+  const riseMin = isDrill ? C.riseMinDrill : C.riseMin;
+  const base = medianOver(t, R, tp + C.baseFrom, tp + C.baseTo);
+  if (!fin(base)) return null;
+  const pk = maxOver(t, R, tp + C.raiseFrom, tp + C.raiseTo);
+  if (pk.index < 0 || !(pk.value >= raiseMin) || !(pk.value - base >= riseMin)) return null;
+  if (!(pk.value - median(R) >= riseMin)) return null;           // above the arm's usual (guard) raise
+  const Ro = S.raise[OTHER[side]];                                // both arms going up together is not a hook
+  if (maxOver(t, Ro, tp + C.raiseFrom, tp + C.raiseTo).value - medianOver(t, Ro, tp + C.baseFrom, tp + C.baseTo) >= riseMin) return null;
+  const ip = pk.index, e = E[ip];
+  if (!(e >= A.hookElbowMin && e <= (isDrill ? C.elbowMaxDrill : A.hookElbowMax))) return null;
+  let is = -1, earliest = ip;
+  for (let k = ip - 1; k >= 0 && t[ip] - t[k] <= C.startBack + 1e-9; k--) {
+    if (!fin(R[k])) break;
+    earliest = k;
+    if (R[k] <= base + C.startTol) { is = k; break; }
+  }
+  if (is < 0) is = earliest;
+  let ie = -1, latest = ip;
+  for (let k = ip + 1; k < n && t[k] - t[ip] <= C.endWait + 1e-9; k++) {
+    if (!fin(R[k])) break;
+    latest = k;
+    if (R[k] <= base + C.endTol) { ie = k; break; }
+  }
+  if (ie < 0) ie = latest;
+  return { iStart: is, iPeak: ip, iEnd: ie, base, peakRaise: pk.value };
+}
+
+/** Reach-based timing for a strike whose elbow reading is not trusted: tPeak = te. */
+function reachTiming(t, S, side, te, tp) {
+  const A = CONFIG.arm, C = CONFIG.straight, Rr = S.rawReach[side], n = t.length, g = CONFIG.maxGap;
+  const base = medianOver(t, S.reach[side], tp + CONFIG.hook.baseFrom, tp + CONFIG.hook.baseTo);
+  const thr = (fin(base) ? base : 0) + A.startFrac * (Rr[te] - (fin(base) ? base : 0));
+  let is = te;
+  for (let k = te - 1; k >= 0 && t[te] - t[k] <= C.lookback + 1e-9; k--) {
+    if (!fin(Rr[k]) || t[k + 1] - t[k] > g) break;
+    is = k;
+    if (Rr[k] <= thr) break;
+  }
+  let ie = -1, known = true;
+  for (let k = te + 1; k < n && t[k] - t[te] <= C.endWait + 1e-9; k++) {
+    if (!fin(Rr[k]) || t[k] - t[k - 1] > g) { known = false; break; }
+    if (Rr[k] <= thr) { ie = k; break; }
+  }
+  if (ie < 0 && known && t[n - 1] - t[te] < C.endWait) known = false;
+  return {
+    iStart: is, iPeak: te, tStart: t[is], tPeak: t[te], tEnd: ie >= 0 ? t[ie] : t[te] + C.endWait,
+    returned: ie >= 0 ? 1 : 0, returnKnown: ie >= 0 || known,
+  };
+}
+
+/**
+ * Round 8: arm strikes. Candidates = elbow peaks (detectStraights) + wrist-speed bursts, merged per arm; each is
+ * classified by where the forearm points at the extension moment, not by the elbow reading (a punch thrown at
+ * the camera is foreshortened and reads 105–125°).
+ */
+function detectArms(t, S, drill, kicks) {
+  const A = CONFIG.arm, H = CONFIG.hook, n = t.length;
+  const out = [];
+  for (const side of SIDES) {
+    const elbowPeaks = detectStraights(t, S, side);
+    const items = elbowPeaks.map((ev) => ({ t: ev.tPeak, ev }));
+    const B = S.wburst[side];
+    for (let i = 1; i < n - 1; i++) {
+      if (B[i] >= H.speedMin && B[i] >= B[i - 1] && !(B[i] < B[i + 1])) items.push({ t: t[i], i });
+    }
+    items.sort((p, q) => p.t - q.t);
+    const clusters = [];
+    for (const it of items) {
+      const c = clusters[clusters.length - 1];
+      if (c && it.t - c[c.length - 1].t <= A.mergeGap && it.t - c[0].t <= A.clusterMax) c.push(it);
+      else clusters.push([it]);
+    }
+    for (const c of clusters) {
+      const ev = c.filter((x) => x.ev).map((x) => x.ev).sort((p, q) => q.peak - p.peak)[0];
+      const firstB = c.find((x) => !x.ev);
+      const tp = ev ? ev.tPeak : firstB.t;
+      const t0 = c[0].t, t1 = c[c.length - 1].t;
+      const speed = maxOver(t, S.wburst[side], t0 - 0.1, t1 + 0.1).value;
+      // extension moment and forearm direction
+      const te = maxOver(t, S.rawReach[side], tp + A.teFrom, tp + A.teTo).index;
+      if (te < 0) continue;
+      if (!ev) {
+        // a burst found only by speed that peaks after the arm was already furthest out is the arm coming back,
+        // and one inside an elbow-peak punch of the same arm is that punch
+        if (t[te] < tp - CONFIG.straight.merge) continue;
+        if (elbowPeaks.some((p) => t[te] >= p.tStart && t[te] <= p.tEnd)) continue;
+      }
+      const at = (s, i) => median([s[i - 1], s[i], s[i + 1]].filter((v) => v !== undefined));
+      const faAz = at(S.faAz[side], te), faElev = at(S.faElev[side], te);
+      const elbowMax = maxOver(t, S.rawElbow[side], t[te] - A.elbowWin, t[te] + A.elbowWin).value;
+      const reachTe = S.rawReach[side][te];
+      const reachRise = reachTe - medianOver(t, S.reach[side], tp + H.baseFrom, tp + H.baseTo);
+      // Uppercut: forearm rising steeply (spec: faElev > 55°), or rising > upperFold° more steeply than the upper
+      // arm (folded upward at the elbow). The second form is not in ANALYSIS-8: at 10 fps an uppercut is sampled
+      // mid-rise at 53°, while a jab toward the camera with depth under-read (×0.55) reads 48° — the forearm angle
+      // alone cannot separate them; the fold can (uppercut ≥ 90°; a 140° jab foreshortened ×0.55 folds 58°).
+      const uaE = at(S.uaElev[side], te);
+      const uppercut = faElev > A.uppercutElev ||
+        (faElev > A.uppercutElevMin && faElev - uaE > A.upperFold && !(elbowMax >= CONFIG.straight.peakMin));
+      const hookTp = firstB ? firstB.t : tp;
+      const shape = hookShape(t, S, side, hookTp, drill);
+      // Deviation from ANALYSIS-8: a hook's forearm is read at its peak raise (≈ impact), not only at te. te is the
+      // moment of maximum reach, which for a hook comes early in the arc, while the forearm still points forward.
+      const faAzHook = shape ? at(S.faAz[side], shape.iPeak) : NaN;
+      const faInHook = shape ? at(S.faIn[side], shape.iPeak) : NaN;
+      const hookish = faAzHook >= A.hookAz;
+      // the upper arm must point forward/up at te, as for elbow-peak straights (not in ANALYSIS-8: without it an
+      // arm hanging and swinging, forearm pointing down, passed as a foreshortened straight on clip b at 7.0/8.6 s)
+      const raised = S.raise[side][te] >= CONFIG.straight.raiseMin;
+      // ... and the elbow must open by elbowRise over its baseline (also not in ANALYSIS-8: foreshortened real
+      // straights open 32–39°; an arm drifting forward on clip a at 19.6 s, 11°)
+      const elbowRise = elbowMax - medianOver(t, S.elbow[side], tp + H.baseFrom, tp + H.baseTo);
+      const straightBy = !uppercut && !hookish && ((raised && faAz <= A.straightAz && elbowMax >= A.straightElbow && elbowRise >= A.elbowRise && reachTe >= A.straightReach && reachRise >= A.reachRise) ||
+        (!!ev && !(faAz >= A.elbowPeakAz)));
+      const hookBy = !uppercut && !straightBy && hookish;
+      const clear = (!!ev || speed >= H.speedMin) && ((raised && reachRise >= A.reachRise && elbowRise >= A.elbowRise) || !!shape);
+      let type;
+      if (drill === 'straight') type = hookBy ? null : (straightBy || clear) ? 'straight' : null;   // hooks not reported
+      // drill 'hook' ("every arm swing is a hook", copy.mjs): any hook-shaped swing is a hook, even when the
+      // forearm reads forward (an open-elbow hook at 140° has its forearm ~25° from the facing direction)
+      else if (drill === 'hook') type = shape && !uppercut ? 'hook' : null;
+      else type = straightBy ? 'straight' : hookBy ? 'hook' : clear ? 'punch' : null;
+      if (!type) continue;
+      const base = { limb: 'arm', side, faAz, faElev, faIn: faInHook, depth: S.armDepth[side][te], speed, fromElbow: !!ev };
+      if (type === 'hook') {
+        if (!shape) continue;
+        const hb = { ...base, faAz: fin(faAzHook) ? faAzHook : faAz, faElev: at(S.faElev[side], shape.iPeak), depth: S.armDepth[side][shape.iPeak] };
+        out.push({ ...hb, type, ...shape, tStart: t[shape.iStart], tPeak: t[shape.iPeak], tEnd: t[shape.iEnd] });
+      } else if (type === 'straight' && ev) {
+        out.push({ ...ev, ...base, type, peak: Math.max(ev.peak, fin(elbowMax) ? elbowMax : -Infinity) });
+      } else {
+        out.push({ ...base, type, ...reachTiming(t, S, side, te, tp), peak: elbowMax, depth: S.armDepth[side][te] });
+      }
+    }
+  }
+  return filterArms(t, S, out, kicks);
+}
+
+/** Filters for all arm strikes: direction, both arms at once, overhead, knee up, around kicks. */
+function filterArms(t, S, cands, kicks) {
+  const C = CONFIG.straight, H = CONFIG.hook;
+  const notHook = cands.filter((p) => p.type !== 'hook');
+  const both = notHook.filter((p) => notHook.some((q) => q.side !== p.side && Math.abs(q.tPeak - p.tPeak) <= C.bothArms));
+  const kept = cands.filter((p) => {
+    if (kneeUp(t, S, p.tPeak)) return false;                  // balance while a knee is up
+    if (p.type === 'hook') {
+      if (kicks.some((k) => overlaps(k.tStart, k.tEnd, p.tPeak - H.kickClear, p.tPeak + H.kickClear))) return false;
+      // median aim (not min, see ANALYSIS-2 deviations)
+      p.aim = statOver(t, S.aim[p.side], p.tPeak + H.aimFrom, p.tPeak + H.aimTo, median);
+      // the aim test (shoulder → fist within 45° of the face) is there to drop arms flung out sideways; a hook
+      // whose forearm clearly points across the body (faIn ≥ hookInward) is kept even when the aim reads wide,
+      // as it does when the depth is under-read (synthetic depthScale 0.55: lead hooks read aim 57–58°)
+      return !(p.aim > H.aimMax) || p.faIn >= CONFIG.arm.hookInward;
+    }
     if (both.includes(p)) return false;
     if (S.gh[p.side][p.iPeak] > C.overheadGh) return false;   // arm raised overhead
-    if (kneeUp(t, S, p.tPeak)) return false;                  // balance while a knee is up
-    const aim = statOver(t, S.aim[p.side], p.tPeak - C.aimWin, p.tPeak + C.aimWin, median);
-    p.aim = aim;
-    if (aim > C.aimMax) return false;     // NaN (no face) passes
+    p.aim = statOver(t, S.aim[p.side], p.tPeak - C.aimWin, p.tPeak + C.aimWin, median);
+    if (p.aim > C.aimMax) return false;   // NaN (no face) passes
     // An unreturned arm whose extension peaks during a kick (or just before it) is held out for balance.
-    // (ANALYSIS-2 asks for [tPeak, tEnd] overlap; that also drops a real punch held out 0.6 s before a kick.)
     if (!p.returned && kicks.some((k) => p.tPeak >= k.tStart - C.kickHold && p.tPeak <= k.tEnd)) return false;
+    // a strike found only by speed (no elbow peak) right around a kick is the arms swinging for balance
+    if (!p.fromElbow && kicks.some((k) => overlaps(k.tStart, k.tEnd, p.tPeak - H.kickClear, p.tPeak + H.kickClear))) return false;
     return true;
   });
+  // one strike per arm per hook.minGap (the out and back of one punch can form two clusters)
+  kept.sort((p, q) => (q.fromElbow - p.fromElbow) || (q.speed - p.speed));
+  const res = [];
+  for (const c of kept) if (!res.some((k) => k.side === c.side && Math.abs(k.tPeak - c.tPeak) < H.minGap)) res.push(c);
+  return res.sort((p, q) => p.tPeak - q.tPeak);
 }
 
 // ---------------------------------------------------------------- rules per strike
@@ -859,9 +1029,11 @@ function judgeArm(ev, t, S, kind) {
       judged.push('return_slow');
       if (back > limit && !returnLow) fault('return_slow', back, r3(limit), [J.wrist[s]]);
     }
-    // extension
-    judged.push('extension');
-    if (ev.peakElbow < R.extensionMin) fault('extension', ev.peakElbow, R.extensionMin, [J.elbow[s]]);
+    // extension: not judged when the arm points at the camera (foreshortened elbow reads low)
+    if (!(ev.depth >= CONFIG.arm.depthMax)) {
+      judged.push('extension');
+      if (ev.peakElbow < R.extensionMin) fault('extension', ev.peakElbow, R.extensionMin, [J.elbow[s]]);
+    }
     // rotation (cross)
     if (kind === 'cross') {
       const a = S.shYaw[ev.iStart], b = S.shYaw[ev.iPeak];
@@ -872,14 +1044,13 @@ function judgeArm(ev, t, S, kind) {
         if (d < R.rotationMin) fault('rotation', d, R.rotationMin, [J.shoulder.L, J.shoulder.R, J.hip.L, J.hip.R]);
       }
     }
-  } else {
-    // hook
+  } else if (kind === 'hook') {
     const raise = S.raise[s][ev.iPeak], elbow = S.elbow[s][ev.iPeak];
     if (fin(raise)) {
       judged.push('hook_elbow');
       if (raise < R.hookRaiseMin) fault('hook_elbow', raise, R.hookRaiseMin, [J.elbow[s], J.shoulder[s]]);
     }
-    if (fin(elbow)) {
+    if (fin(elbow) && !(ev.depth >= CONFIG.arm.depthMax)) {
       judged.push('hook_angle');
       if (elbow > R.hookElbowMax) fault('hook_angle', elbow, R.hookElbowMax, [J.elbow[s]]);
     }
@@ -1140,11 +1311,7 @@ function run(frames, drill, stanceOpt) {
 
   // ---- detection
   const kicks = legsVisible ? detectKicks(t, S, D) : [];
-  let straights = [];
-  if (drill !== 'hook') for (const s of SIDES) straights.push(...detectStraights(t, S, s));
-  straights = filterStraights(t, S, straights, kicks);
-  const hooks = [];
-  if (drill !== 'straight') for (const s of SIDES) hooks.push(...detectHooks(t, S, s, drill, straights, kicks));
+  const arms = detectArms(t, S, drill, kicks);
 
   // An arm strike inside one's own spinning kick is the arms flying in the turn (no spinning backfist here).
   const KC = CONFIG.kick;
@@ -1152,7 +1319,7 @@ function run(frames, drill, stanceOpt) {
   const notInSpin = (e) => !spins.some(([a, b]) => e.tPeak >= a && e.tPeak <= b);
 
   // ---- classify
-  const raw = [...straights.filter(notInSpin), ...hooks.filter(notInSpin), ...kicks].sort((a, b) => a.tPeak - b.tPeak);
+  const raw = [...arms.filter(notInSpin), ...kicks].sort((a, b) => a.tPeak - b.tPeak);
   const stats = {};
   const stat = (rule) => (stats[rule] ||= { applicable: 0, violations: 0, values: [], eventIds: [] });
   raw.forEach((ev) => {
@@ -1170,12 +1337,23 @@ function run(frames, drill, stanceOpt) {
       Object.assign(ev.metrics, {
         elbow: r1(ev.peakElbow), raise: r1(S.raise[ev.side][ev.iPeak]), reach: r3(S.reach[ev.side][ev.iPeak]),
         out: r3(ev.tPeak - ev.tStart), back: r3(ev.tEnd - ev.tPeak), returned: ev.returned, aim: r1(ev.aim),
+        faAz: r1(ev.faAz), faElev: r1(ev.faElev), depth: r3(ev.depth),
       });
       out = judgeArm(ev, t, S, kind);
     } else if (ev.type === 'hook') {
       kind = 'hook';
       Object.assign(ev.metrics, {
         speed: r1(ev.speed), aim: r1(ev.aim), raise: r1(ev.peakRaise), raiseBase: r1(ev.base), elbow: r1(S.elbow[ev.side][ev.iPeak]),
+        faAz: r1(ev.faAz), faElev: r1(ev.faElev), depth: r3(ev.depth),
+      });
+      out = judgeArm(ev, t, S, kind);
+    } else if (ev.type === 'punch') {
+      // neither clearly straight nor hook: judged only on guard_other and return_low
+      kind = 'punch';
+      Object.assign(ev.metrics, {
+        speed: r1(ev.speed), aim: r1(ev.aim), elbow: r1(ev.peak), reach: r3(S.rawReach[ev.side][ev.iPeak]),
+        faAz: r1(ev.faAz), faElev: r1(ev.faElev), depth: r3(ev.depth),
+        out: r3(ev.tPeak - ev.tStart), back: r3(ev.tEnd - ev.tPeak), returned: ev.returned,
       });
       out = judgeArm(ev, t, S, kind);
     } else {
