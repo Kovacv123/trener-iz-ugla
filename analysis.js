@@ -65,6 +65,88 @@ export const CONFIG = {
     startFrac: 0.3,       // reach timing: tStart/tEnd where reach crosses base + startFrac·(peak − base)
   },
 
+  stroke: {
+    // Round 9: arm strikes from the IMAGE landmarks (lm), split into strokes. Units: torso lengths (TL, the
+    // image distance shoulder mid → hip mid, running median) and seconds.
+    defaultAspect: 9 / 16, // used when opts.aspect is missing (portrait phone; the synthetic generator's default)
+    scaleWin: 1.0,        // s; body scale S = running median of TL over ± this
+    steadyMin: 0.7,       // frames whose S is outside [min, max] × the clip median are "unsteady" (walking to
+    steadyMax: 1.4,       //   or from the phone): no strokes there
+    rateHalf: 0.6,        // s; … also when S(t + rateHalf) / S(t − rateHalf) is outside [rateMin, rateMax]
+    rateMin: 0.8,
+    rateMax: 1.25,
+    rateMinSpan: 0.4,
+    rateSmooth: 0.2,
+    runGap: 0.2,          // s; unsteady runs this close merge …
+    runMin: 0.5,          // s; … and shorter runs are not walking      // s; the scale used for the rate test is a running median over ± this     // s; at the ends of the input the ratio is taken over the span available (≥ this)
+    peakMin: 3.0,         // TL/s; a stroke grows around a step at least this fast
+    maxV: 40,             // TL/s; strokes peaking faster are tracking jumps. The fastest real stroke measured is 35 (a rear hook, user clip B)
+    frac: 0.3,            // … and keeps steps ≥ max(floor, frac × its peak)
+    floor: 1.0,           // TL/s
+    dirCos: 0.26,         // … whose direction is within ~75° of the peak step
+    zigSpeed: 0.5,        // an out stroke right after a reversed stroke at least this fast (× its own peak) is jitter
+    minL: 0.15,           // TL; strokes shorter than this are jitter (ignored when pairing out and back)
+    outMaxDown: 45,       // °; out/punch strokes steeper than this below horizontal are not punches (see strokeArms)
+    outL: 0.3, outRho: 0.4, outV: 3,       // out stroke of a straight: length, radiality, peak speed
+    backL: 0.3, backRho: -0.4, backTurn: 140, // back stroke: length, radiality, direction change from the out stroke
+    gapMin: 0.12,         // s; back stroke must start within max(gapMin, gapFrames × frame interval)
+    gapFrames: 1.5,
+    holdMax: 1.0,         // s; or after a hold at extension this long at most (wrist still, see holdMove)
+    holdMove: 0.2,        // TL; the wrist moves less than this during the hold
+    retFrac: 0.5,         // or the wrist drifts back (no stroke) to within this share of the out chord of its start
+    heldV: 5,             // TL/s; an unreturned straight needs an out stroke at least this fast (a slow
+                          //   out-and-stay is a hand being lowered or placed: app clip at 8 fps, 3.2 TL/s)
+    holdMin: 0.25,        // s; an out stroke followed by a still wrist this long and no back stroke: an
+                          //   unreturned straight (arm held out)
+    swingL: 0.5, swingRho: 0.35, swingV: 7, // hook swing stroke
+    bothSwing: 0.8,       // a hook/punch is dropped when the other arm makes a stroke ≥ this × as long during it,
+    bothDir: 60,          //   within this many degrees of its own direction,
+    bothDominant: 1.5,
+    reactBack: 0.6,       // s; a straight/punch that reverses, within this, a stroke its arm made during the
+                          //   other arm's hook swing is the hand returning to guard (reaction arm)    //   or ≥ this × as long in any direction
+    swingOut: 0.3,        // TL; a swing whose wrist ends this much further out to the side than it began is not a hook
+    swingTurn: 60,        // °; or a stroke turning this much (but less than backTurn) off an opening stroke
+    hookGroup: 0.5,       // s; swing strokes of one arm this close are one hook
+    punchL: 0.5, punchV: 6, punchRho: 0.2,  // fast outward stroke that is neither
+    sameArm: 0.3,         // s; a punch stroke this close to a straight or hook of the same arm belongs to it
+    pairWin: 0.2,         // s; events of the two arms this close compete (one arm at a time)
+    comboMin: 0.12,       // s; … except two straights at least this far apart (a combination)
+    bothRise: 0.25,       // TL; a straight is dropped when the other arm's image reach rises this much from its
+    bothFrom: 0.3,        //   min over [tPeak − bothFrom, tPeak − bothTo] to tPeak ± 0.05 (both arms out at once)
+    bothTo: 0.1,
+    worldClear: 0.35,     // s; a world-only arm event needs no stroke event within ± this …
+    settleMargin: 0.05,   // s; … and is reported only once its tPeak is worldClear + this before the last frame,
+    spinBefore: 0.2,      // s; arm event dropped when the shoulder yaw moves ≥ spinTurn° from its value this long
+    spinAfter: 0.5,       //   before the peak, at any time up to this long after the peak;
+    spinTurn: 120,        //   °
+    spinOpenTurn: 70,     // °; while that span is not complete: withheld when already turned this far …
+    spinOpenRate: 300,    // °/s; … and still turning away this fast …
+    spinRateWin: 0.1,     // s; … over the last this long
+    settleStart: 1.0,     // s; and this after the first (a hook that would block it may begin before the input;
+                          //   hookGroup 0.5 + worldClear 0.35, rounded up). Costs nothing live: events near the
+                          //   start of a sliding window were announced long before
+    fsDrop: 0.35,         // … and a foreshortening pulse: image arm length drops by ≥ this share
+    fsFrom: 0.3,          // s; against its median over [tPeak − fsFrom, tPeak − fsTo]
+    fsTo: 0.15,
+    fsWin: 0.15,          // s; minimum searched over tPeak ± this
+    fsRecover: 0.4,       // s; and recovers to ≥ fsBack × that median within this after the minimum
+    fsBack: 0.8,
+    corrL: 0.3,           // TL; … or a stroke of the same arm at least this long within ± corrWin of its tPeak
+    corrWin: 0.3,         // s
+    corrReach: 0.2,       // TL; … or the image reach rises this much (min over [tPeak − corrBefore, tPeak] →
+    corrBefore: 0.4,      //   max over [tPeak − 0.1, tPeak + corrAfter])
+    corrAfter: 0.15,
+    corrPath: 0.5,        // TL; a world hook: or the wrist's image path over [tPeak − corrWin, tPeak + corrAfter]
+    corrRho: 0.2,         // … moving away from its shoulder, and not already part of a stroke event
+    inPlaneQ: 0.95,       // the arm's full image length = this quantile of its image length over the input
+    inPlane: 0.9,         // `extension` is judged only when the image arm length at the apex is ≥ this × full
+                          //   (suggested 0.85; measured ratios: user2 A straights 0.76–0.95, B 0.88–1.14)
+                          //   (the arm lies roughly in the image plane; toward the lens both angles under-read)
+    imgElbowMax: 145,     // °; `extension` is a fault only when the image elbow angle at the apex is below this too
+                          //   (spec 140: in profile the image angle IS the elbow angle, so a 140–145° jab that the
+                          //   150° rule faults would be let through; B crosses read 150–176° in the image)
+  },
+
   hook: {
     speedMin: 3.0,        // shoulder-widths/s, wrist speed relative to shoulder mid (spec 4.0: realistic
                           //   synthetic hooks peak at 4.4–4.8, so 4.0 misses about half of them at 15 fps)
@@ -222,12 +304,14 @@ function angleBetween(a, b) {
 const jointAngle = (a, b, c) => (a && b && c ? angleBetween(sub(a, b), sub(c, b)) : NaN);
 
 function median(values) {
-  const v = [];
-  for (const x of values) if (fin(x)) v.push(x);
-  if (!v.length) return NaN;
-  v.sort((p, q) => p - q);
-  const h = v.length >> 1;
-  return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2;
+  // typed-array copy + native numeric sort (much faster than an Array with a comparator)
+  const n = values.length, v = new Float64Array(n);
+  let k = 0;
+  for (let i = 0; i < n; i++) { const x = values[i]; if (fin(x)) v[k++] = x; }
+  if (!k) return NaN;
+  const w = v.subarray(0, k).sort();
+  const h = k >> 1;
+  return k % 2 ? w[h] : (w[h - 1] + w[h]) / 2;
 }
 const r1 = (x) => (fin(x) ? Math.round(x * 10) / 10 : x);
 const r3 = (x) => (fin(x) ? Math.round(x * 1000) / 1000 : x);
@@ -815,6 +899,13 @@ function kneeUp(t, S, tp) {
   return v.length > 0 && Math.max(...v) > B.kneeLiftMax;   // no usable knee → skip the check
 }
 
+/** The arm's clip-median raise (≈ its guard), cached on S. */
+function usualRaise(S, side) {
+  S._usualRaise ||= {};
+  if (!(side in S._usualRaise)) S._usualRaise[side] = median(S.raise[side]);
+  return S._usualRaise[side];
+}
+
 /** Hook shape around tp (the raise conditions of the old hook detector). null when it is not hook-shaped. */
 function hookShape(t, S, side, tp, drill) {
   const C = CONFIG.hook, A = CONFIG.arm, R = S.raise[side], E = S.elbow[side], n = t.length;
@@ -825,7 +916,7 @@ function hookShape(t, S, side, tp, drill) {
   if (!fin(base)) return null;
   const pk = maxOver(t, R, tp + C.raiseFrom, tp + C.raiseTo);
   if (pk.index < 0 || !(pk.value >= raiseMin) || !(pk.value - base >= riseMin)) return null;
-  if (!(pk.value - median(R) >= riseMin)) return null;           // above the arm's usual (guard) raise
+  if (!(pk.value - usualRaise(S, side) >= riseMin)) return null; // above the arm's usual (guard) raise
   const Ro = S.raise[OTHER[side]];                                // both arms going up together is not a hook
   if (maxOver(t, Ro, tp + C.raiseFrom, tp + C.raiseTo).value - medianOver(t, Ro, tp + C.baseFrom, tp + C.baseTo) >= riseMin) return null;
   const ip = pk.index, e = E[ip];
@@ -868,6 +959,395 @@ function reachTiming(t, S, side, te, tp) {
     iStart: is, iPeak: te, tStart: t[is], tPeak: t[te], tEnd: ie >= 0 ? t[ie] : t[te] + C.endWait,
     returned: ie >= 0 ? 1 : 0, returnKnown: ie >= 0 || known,
   };
+}
+
+// ---------------------------------------------------------------- round 9: strokes in the image
+
+/** Image points (isotropic: x·aspect, y) for the joints strokes need; NaN where lm is missing or not usable. */
+function imagePoints(fr, aspect) {
+  const n = fr.length, out = {};
+  for (const j of [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+    const a = new Float64Array(2 * n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      const lm = fr[i].lm;
+      if (!lm) continue;
+      const b = 4 * j, v = Number(lm[b + 3]), x = Number(lm[b]), y = Number(lm[b + 1]);
+      if (!(v >= CONFIG.minVis) || !fin(x) || !fin(y)) continue;
+      a[2 * i] = x * aspect; a[2 * i + 1] = y;
+    }
+    out[j] = a;
+  }
+  return out;
+}
+
+/** Running median of s over t ± w (only finite values): a sorted sliding window, O(n · window). */
+function runningMedian(t, s, w) {
+  const n = s.length, out = new Float64Array(n).fill(NaN), win = [];
+  const ins = (v) => { let lo = 0, hi = win.length; while (lo < hi) { const m = (lo + hi) >> 1; if (win[m] < v) lo = m + 1; else hi = m; } win.splice(lo, 0, v); };
+  const del = (v) => { let lo = 0, hi = win.length; while (lo < hi) { const m = (lo + hi) >> 1; if (win[m] < v) lo = m + 1; else hi = m; } win.splice(lo, 1); };
+  let a = 0, b = 0;
+  for (let i = 0; i < n; i++) {
+    while (b < n && t[b] <= t[i] + w) { if (fin(s[b])) ins(s[b]); b++; }
+    while (t[a] < t[i] - w) { if (fin(s[a])) del(s[a]); a++; }
+    const L = win.length;
+    if (L) out[i] = L % 2 ? win[L >> 1] : (win[(L >> 1) - 1] + win[L >> 1]) / 2;
+  }
+  return out;
+}
+
+/**
+ * Image-space arm data: body scale S, wrist position q (torso lengths from the shoulder mid), reach r from the
+ * own shoulder, image elbow angle, image arm length (|shoulder→elbow| + |elbow→wrist|) / S, steadiness.
+ */
+function imageArms(t, IP) {
+  const C = CONFIG.stroke, n = t.length;
+  const g = (j, i) => { const a = IP[j]; const x = a[2 * i]; return x === x ? [x, a[2 * i + 1]] : null; };
+  const TL = new Float64Array(n).fill(NaN);
+  const midX = new Float64Array(n).fill(NaN), midY = new Float64Array(n).fill(NaN);
+  for (let i = 0; i < n; i++) {
+    const a = g(11, i), b = g(12, i), c = g(23, i), d = g(24, i);
+    if (!a || !b) continue;
+    midX[i] = (a[0] + b[0]) / 2; midY[i] = (a[1] + b[1]) / 2;
+    if (c && d) TL[i] = Math.hypot(midX[i] - (c[0] + d[0]) / 2, midY[i] - (c[1] + d[1]) / 2);
+  }
+  const S = runningMedian(t, TL, C.scaleWin);
+  const Sg = median(S);
+  // Unsteady = walking to or from the phone: body scale far from the clip median, or changing fast — the
+  // ratio S(t + rateHalf) / S(t − rateHalf), re-scaled to the span available at the ends of the input.
+  // (user2 A and B: 0.88–1.05 while striking, 0.65–0.80 walking away, 1.3–1.6 walking in.) No image → not unsteady.
+  const unsteady = new Uint8Array(n), steady = new Uint8Array(n);
+  // The rate is read on lightly smoothed lengths (± rateSmooth: the ± scaleWin median flattens a walk-in that
+  // fills most of a short live window), and on several body segments at once, taking the median of their
+  // ratios: walking scales all of them, a lean or a kick changes only some (stock clip a, high kicks leaning 73°).
+  // Both the torso length and the median of the other segments must change: a spin changes the widths but not
+  // the torso length (user's spin-kick clip), a lean changes the torso length but not the widths.
+  const segs = [[11, 12], [23, 24], [11, 13], [12, 14], [13, 15], [14, 16], [23, 25], [24, 26], [25, 27], [26, 28]];
+  const SRs = [runningMedian(t, TL, C.rateSmooth)];
+  for (const [p, q] of segs) {
+    const L = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) { const a = g(p, i), b = g(q, i); if (a && b) L[i] = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+    SRs.push(runningMedian(t, L, C.rateSmooth));
+  }
+  for (let i = 0; i < n; i++) {
+    if (!fin(S[i])) continue;
+    let bad = !(S[i] >= C.steadyMin * Sg && S[i] <= C.steadyMax * Sg);
+    if (!bad) {
+      let a = lowerBound(t, t[i] - C.rateHalf), b = lowerBound(t, t[i] + C.rateHalf + 1e-9) - 1;
+      const span = t[b] - t[a];
+      if (span >= C.rateMinSpan) {
+        const k = (2 * C.rateHalf) / span, out = (x) => x < C.rateMin || x > C.rateMax;
+        const rs = [];
+        for (let j = 1; j < SRs.length; j++) if (SRs[j][a] > 0 && SRs[j][b] > 0) rs.push(SRs[j][b] / SRs[j][a]);
+        const rTL = SRs[0][a] > 0 && SRs[0][b] > 0 ? Math.pow(SRs[0][b] / SRs[0][a], k) : NaN;
+        if (rs.length >= 3 && out(rTL) && out(Math.pow(median(rs), k))) bad = true;
+      }
+    }
+    unsteady[i] = bad ? 1 : 0;
+  }
+  // Walking lasts: unsteady runs separated by ≤ runGap merge, and runs shorter than runMin are dropped (a spin
+  // or a deep lean changes the torso's image length for 0.2–0.4 s: user's spin-kick clip, stock clip a).
+  let i0 = -1;
+  const runs = [];
+  for (let i = 0; i <= n; i++) {
+    if (i < n && unsteady[i]) { if (i0 < 0) i0 = i; continue; }
+    if (i0 >= 0) { runs.push([i0, i - 1]); i0 = -1; }
+  }
+  const merged = [];
+  for (const r of runs) {
+    const last = merged[merged.length - 1];
+    if (last && t[r[0]] - t[last[1]] <= C.runGap) last[1] = r[1]; else merged.push(r.slice());
+  }
+  unsteady.fill(0);
+  for (const [a, b] of merged) if (t[b] - t[a] >= C.runMin) for (let i = a; i <= b; i++) unsteady[i] = 1;
+  for (let i = 0; i < n; i++) steady[i] = fin(S[i]) && !unsteady[i] ? 1 : 0;
+  const arm = {};
+  for (const s of SIDES) {
+    const sh = J.shoulder[s], el = J.elbow[s], wr = J.wrist[s];
+    const qx = new Float64Array(n).fill(NaN), qy = new Float64Array(n).fill(NaN);
+    const r = new Float64Array(n).fill(NaN), elbow = new Float64Array(n).fill(NaN), len2 = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) {
+      const W = g(wr, i), Sh = g(sh, i), E = g(el, i);
+      if (!W || !(S[i] > 0) || !fin(midX[i])) continue;
+      qx[i] = (W[0] - midX[i]) / S[i]; qy[i] = (W[1] - midY[i]) / S[i];
+      if (Sh) r[i] = Math.hypot(W[0] - Sh[0], W[1] - Sh[1]) / S[i];
+      if (Sh && E) {
+        const u = [Sh[0] - E[0], Sh[1] - E[1]], v = [W[0] - E[0], W[1] - E[1]];
+        const lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+        if (lu > 1e-9 && lv > 1e-9) elbow[i] = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * DEG;
+        len2[i] = (lu + lv) / S[i];
+      }
+    }
+    // the arm's long-run full image length (95th percentile): the arm lying in the image plane
+    const fl = Array.from(len2).filter(fin).sort((p, q) => p - q);
+    const lenFull = fl.length ? fl[Math.min(fl.length - 1, Math.floor(C.inPlaneQ * (fl.length - 1)))] : NaN;
+    arm[s] = { qx, qy, r, elbow, len: len2, lenFull };
+  }
+  return { S, steady, unsteady, arm };
+}
+
+/** Split one wrist's image path into strokes (greedy from the fastest step down). */
+function strokesOf(t, A, steady) {
+  const C = CONFIG.stroke, n = t.length, g = CONFIG.maxGap;
+  const m = Math.max(0, n - 1);
+  const dx = new Float64Array(m), dy = new Float64Array(m), sp = new Float64Array(m).fill(NaN);
+  for (let k = 0; k < m; k++) {
+    const dt = t[k + 1] - t[k];
+    if (dt > g || !steady[k] || !steady[k + 1]) continue;
+    dx[k] = A.qx[k + 1] - A.qx[k]; dy[k] = A.qy[k + 1] - A.qy[k];
+    const v = Math.hypot(dx[k], dy[k]) / Math.max(dt, 1e-3);
+    if (fin(v)) sp[k] = v;
+  }
+  const order = [];
+  for (let k = 0; k < m; k++) if (sp[k] >= C.peakMin) order.push(k);
+  order.sort((a, b) => sp[b] - sp[a]);
+  const used = new Uint8Array(m), out = [];
+  const cosTo = (k, ux, uy) => (dx[k] * ux + dy[k] * uy) / (Math.hypot(dx[k], dy[k]) || 1e-9);
+  for (const k of order) {
+    if (used[k]) continue;
+    const thr = Math.max(C.floor, C.frac * sp[k]);
+    const l = Math.hypot(dx[k], dy[k]) || 1e-9, ux = dx[k] / l, uy = dy[k] / l;
+    let a = k, b = k;
+    while (a - 1 >= 0 && !used[a - 1] && sp[a - 1] >= thr && cosTo(a - 1, ux, uy) > C.dirCos) a--;
+    while (b + 1 < m && !used[b + 1] && sp[b + 1] >= thr && cosTo(b + 1, ux, uy) > C.dirCos) b++;
+    for (let q = a; q <= b; q++) used[q] = 1;
+    const i0 = a, i1 = b + 1;
+    const cx = A.qx[i1] - A.qx[i0], cy = A.qy[i1] - A.qy[i0], L = Math.hypot(cx, cy);
+    if (!(L > 1e-6)) continue;
+    // faster than a fist moves (real hooks ≤ 23 TL/s): a tracking jump or camera motion, not a stroke
+    if (sp[k] > C.maxV) continue;
+    out.push({ i0, i1, t0: t[i0], t1: t[i1], cx, cy, L, vpk: sp[k], rho: (A.r[i1] - A.r[i0]) / L });
+  }
+  return out.sort((p, q) => p.t0 - q.t0);
+}
+
+/** Angle between two strokes' chords, degrees. */
+const turnDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, (a.cx * b.cx + a.cy * b.cy) / (a.L * b.L)))) * DEG;
+
+/** Wrist still for a while after index i: max displacement from q[i] over (t[i], t[i] + dur]. */
+function stillAfter(t, A, i, dur) {
+  let mx = 0, k = i + 1;
+  for (; k < t.length && t[k] - t[i] <= dur + 1e-9; k++) {
+    const d = Math.hypot(A.qx[k] - A.qx[i], A.qy[k] - A.qy[i]);
+    if (!fin(d)) return Infinity;
+    if (d > mx) mx = d;
+  }
+  return k - 1 > i && t[k - 1] - t[i] >= dur - 1e-9 ? mx : Infinity;
+}
+
+/**
+ * Arm events from strokes: straights (out + reversed back, or out + hold), hooks (swing strokes ~circling the
+ * shoulder), punches (fast outward strokes that are neither). One arm at a time.
+ */
+function strokeArms(t, IA, drill) {
+  const C = CONFIG.stroke, n = t.length;
+  const dts = [];
+  for (let i = 1; i < n; i++) dts.push(t[i] - t[i - 1]);
+  const gap = Math.max(C.gapMin, C.gapFrames * (median(dts) || 0));
+  const evs = [];
+  for (const side of SIDES) {
+    const A = IA.arm[side], st = strokesOf(t, A, IA.steady);
+    IA.strokes = IA.strokes || {};
+    IA.strokes[side] = st;
+    const taken = new Set();
+    // a punch's fist does not dive steeply in the image (camera at or below head height): an "out" stroke more
+    // than outMaxDown° below horizontal is the other hand pulled back toward the body while the rear hand strikes
+    const down = (s) => Math.atan2(s.cy, s.cx) * DEG;   // y is down: +90 = straight down
+    const notDiving = (s) => { const d = down(s); return !(d > C.outMaxDown && d < 180 - C.outMaxDown); };
+    // … and its start must be seen: a stroke that begins at the first frame (or right after a gap) may be the
+    // tail of a movement whose start is unknown (app clip at 8 fps: hands lowered from 0.04 s on)
+    const seenStart = (s) => s.i0 > 0 && t[s.i0] - t[s.i0 - 1] <= CONFIG.maxGap && fin(A.qx[s.i0 - 1]);
+    const isOut = (s) => s.L >= C.outL && s.rho >= C.outRho && s.vpk >= C.outV && notDiving(s) && seenStart(s);
+    // 1. straights
+    for (let a = 0; a < st.length; a++) {
+      const o = st[a];
+      if (taken.has(o) || !isOut(o)) continue;
+      let back = null, held = false;
+      for (let b = a + 1; b < st.length; b++) {
+        const k = st[b];
+        if (k.t0 - o.t1 > C.holdMax) break;
+        if (k.L < C.minL) continue;        // jitter strokes between out and back do not break the pair
+        const okBack = k.L >= C.backL && k.rho <= C.backRho && turnDeg(o, k) >= C.backTurn;
+        if (k.t0 - o.t1 <= gap + 1e-9) { if (okBack) back = k; break; }
+        // a later back stroke counts only after a hold at extension (wrist still in between)
+        if (okBack && Math.hypot(A.qx[k.i0] - A.qx[o.i1], A.qy[k.i0] - A.qy[o.i1]) < C.holdMove &&
+            stillAfter(t, A, o.i1, Math.max(0, k.t0 - o.t1 - 1e-6)) < C.holdMove) { back = k; held = true; }
+        break;
+      }
+      let returned = 1, tEnd, iEnd;
+      // a slow return (no stroke: the wrist drifts back toward where the out stroke began)
+      let iRet = -1;
+      if (!back) {
+        const nextBig = st.find((k) => k.t0 >= o.t1 - 1e-9 && k.L >= C.backL);
+        for (let i = o.i1 + 1; i < n && t[i] - t[o.i1] <= C.holdMax + 1e-9; i++) {
+          if (nextBig && t[i] > nextBig.t0) break;
+          const d = Math.hypot(A.qx[i] - A.qx[o.i0], A.qy[i] - A.qy[o.i0]);
+          if (!fin(d)) break;
+          if (d <= C.retFrac * o.L) { iRet = i; break; }
+        }
+      }
+      if (back) { tEnd = back.t1; iEnd = back.i1; taken.add(back); }
+      else if (iRet >= 0) { tEnd = t[iRet]; iEnd = iRet; }
+      else if (o.vpk >= C.heldV && stillAfter(t, A, o.i1, C.holdMin) < C.holdMove) {
+        // arm held out, no return seen within holdMax
+        returned = 0; tEnd = o.t1 + CONFIG.straight.endWait; iEnd = -1;
+      } else continue;
+      taken.add(o);
+      evs.push({ side, type: 'straight', iStart: o.i0, iPeak: o.i1, iEnd, tStart: o.t0, tPeak: o.t1, tEnd,
+        returned, returnKnown: returned === 1 || t[n - 1] - o.t1 >= CONFIG.straight.endWait, vpk: o.vpk, L: o.L,
+        rhoOut: o.rho, rhoBack: back ? back.rho : NaN, held, outDir: Math.atan2(o.cy, o.cx) * DEG, stroke: o,
+        outSide: Math.abs(A.qx[o.i1]) - Math.abs(A.qx[o.i0]), outEndX: A.qx[o.i1], outStartX: A.qx[o.i0] });
+    }
+    // 2. hooks: swing strokes grouped
+    // A swing is a stroke that circles the shoulder (|ρ| small). At low frame rates one step spans the whole arc
+    // and its chord reads ρ ≈ −0.7 (B lite/full at 10 fps); there the swing is recognised instead by turning
+    // (swingTurn…backTurn) off an opening stroke rather than reversing as a straight's back stroke does.
+    const turnsOff = (k) => {
+      const i = st.indexOf(k);
+      const prev = st.slice(0, i).reverse().find((x) => x.L >= C.minL);
+      if (!prev || k.t0 - prev.t1 > gap + 1e-9 || !(prev.rho >= C.punchRho) || taken.has(prev)) return false;
+      const d = turnDeg(prev, k);
+      return d >= C.swingTurn && d < C.backTurn;
+    };
+    // … and a hook's swing comes across the front of the body (|qx| does not grow: an arm flung out to the side
+    // for balance does) and does not dive (a dip before an uppercut does)
+    const inward = (k) => !(Math.abs(A.qx[k.i1]) > Math.abs(A.qx[k.i0]) + C.swingOut);
+    const swings = st.filter((k) => !taken.has(k) && k.L >= C.swingL && k.vpk >= C.swingV && inward(k) && notDiving(k) &&
+      (Math.abs(k.rho) < C.swingRho || turnsOff(k)));
+    let grp = [];
+    const flush = () => {
+      if (!grp.length) return;
+      const best = grp.reduce((p, q) => (q.vpk > p.vpk ? q : p));
+      const first = grp[0], last = grp[grp.length - 1];
+      for (const k of grp) taken.add(k);
+      evs.push({ side, type: 'hook', iStart: first.i0, iPeak: best.i1, iEnd: last.i1, tStart: first.t0, tPeak: best.t1,
+        tEnd: last.t1, returned: 1, returnKnown: true, vpk: best.vpk, L: best.L, rhoOut: best.rho, stroke: best, swings: grp.slice() });
+      grp = [];
+    };
+    for (const k of swings) {
+      if (grp.length && k.t0 - grp[grp.length - 1].t1 > C.hookGroup) flush();
+      grp.push(k);
+    }
+    flush();
+    // 3. punches
+    for (const k of st) {
+      if (taken.has(k) || !(k.L >= C.punchL && k.vpk >= C.punchV && k.rho >= C.punchRho) || !notDiving(k)) continue;
+      taken.add(k);
+      evs.push({ side, type: 'punch', iStart: k.i0, iPeak: k.i1, iEnd: k.i1, tStart: k.t0, tPeak: k.t1, tEnd: k.t1,
+        returned: 0, returnKnown: false, vpk: k.vpk, L: k.L, rhoOut: k.rho, stroke: k });
+    }
+    for (const k of taken) k.used = true;   // strokes read as (part of) a strike cannot corroborate a world event
+  }
+  // a punch stroke right before or after a straight or hook of the same arm is part of it (a hook's opening
+  // stroke, ρ ≈ +0.3…+0.5, turns into the swing; the wind-up or the follow-through of a straight)
+  for (const e of evs) {
+    if (e.type !== 'punch') continue;
+    const host = evs.find((h) => h !== e && h.side === e.side && h.type !== 'punch' && !h.dropped &&
+      e.tPeak >= h.tStart - C.sameArm && e.tStart <= h.tEnd + C.sameArm);
+    if (!host) continue;
+    e.dropped = true;
+    if (host.type === 'hook' && e.tStart < host.tStart) { host.tStart = e.tStart; host.iStart = e.iStart; }
+  }
+  // every stroke strike candidate, before the plausibility drops below, blocks world-only events near it: the
+  // image saw that arm move there, and it was not a punch thrown at the camera
+  IA.candidates = evs.filter((e) => e.type !== 'straight').map((e) => e.tPeak);
+  // a "hook" or punch while the other arm swings as far at the same time is both arms flung (balance, stretching), not a
+  // hook: during a real hook the other wrist moves too, but much less (L 0.3–0.65 against the hook's 0.43–1.53)
+  for (const e of evs) {
+    if (e.type === 'straight') continue;      // (straights: see "both arms thrown out together" below)
+    const other = IA.strokes[OTHER[e.side]] || [];
+    // … moving the same way in the image (both hands carried together); a hand pulled back while the other
+    // strikes moves the opposite way (B rear hooks: −34° against 138°)
+    const st0 = e.stroke;
+    // … and any stroke of the other arm far longer than this one makes this one the passive arm
+    if (other.some((k) => k.t1 >= e.tStart - 0.1 && k.t0 <= e.tEnd + 0.1 && k.L >= C.swingL &&
+      ((k.L >= C.bothSwing * e.L && (!st0 || turnDeg(st0, k) <= C.bothDir)) || k.L >= C.bothDominant * e.L))) e.dropped = true;
+  }
+  // round 10: the reaction arm — a straight or punch whose out stroke overlaps a swing stroke of a hook of the
+  // other arm in time, and is shorter than that swing, is the other hand moving with the body's turn
+  for (const e of evs) {
+    if (e.type === 'hook' || !e.stroke) continue;
+    const o = e.stroke;
+    const hooks = evs.filter((h) => h.type === 'hook' && !h.dropped && h.side !== e.side);
+    if (hooks.some((h) => h.swings.some((w) => w.t0 < o.t1 && o.t0 < w.t1 && o.L < w.L))) e.dropped = true;
+    // … or it brings the hand back: it reverses a stroke this arm made during the other arm's swing, shortly before
+    const mine = IA.strokes[e.side] || [];
+    if (hooks.some((h) => h.swings.some((w) => mine.some((p) => p !== o && p.L >= C.backL && p.t0 < w.t1 && w.t0 < p.t1 &&
+      o.t0 >= p.t1 - 1e-9 && o.t0 - p.t1 <= C.reactBack && turnDeg(p, o) >= C.backTurn)))) e.dropped = true;
+  }
+  for (let k = evs.length - 1; k >= 0; k--) if (evs[k].dropped) evs.splice(k, 1);
+  // drill conventions: straight drill reports no hooks, hook drill counts every non-straight swing as a hook
+  for (const e of evs) {
+    if (drill === 'straight' && e.type === 'punch') e.type = 'straight';
+    if (drill === 'hook' && e.type === 'punch') e.type = 'hook';
+  }
+  const list = evs.filter((e) => !(drill === 'straight' && e.type === 'hook') && !(drill === 'hook' && e.type === 'straight'));
+  // 4. one arm at a time
+  list.sort((p, q) => q.vpk * q.L - p.vpk * p.L);
+  const keep = [];
+  for (const e of list) {
+    const rival = keep.find((k) => k.side !== e.side && Math.abs(k.tPeak - e.tPeak) <= C.pairWin);
+    if (!rival) { keep.push(e); continue; }
+    if (rival.type === 'straight' && e.type === 'straight' && Math.abs(rival.tPeak - e.tPeak) >= C.comboMin) keep.push(e);
+    // otherwise the stronger (already kept) one wins; a hook also suppresses a weaker non-straight
+  }
+  // both arms thrown out together (stretch): two straights closer than comboMin are both dropped, and so is a
+  // straight while the other arm's image reach rises as much at the same time (that arm may make no stroke)
+  const otherRises = (e) => {
+    const R2 = IA.arm[OTHER[e.side]].r;
+    const now = maxOver(t, R2, e.tPeak - 0.05, e.tPeak + 0.05).value, before = minOver(t, R2, e.tPeak - C.bothFrom, e.tPeak - C.bothTo);
+    return now - before >= C.bothRise;
+  };
+  const both = keep.filter((e) => e.type === 'straight' && (otherRises(e) || list.some((o) => o !== e && o.side !== e.side &&
+    o.type === 'straight' && Math.abs(o.tPeak - e.tPeak) < C.comboMin)));
+  return keep.filter((e) => !both.includes(e)).sort((p, q) => p.tPeak - q.tPeak);
+}
+
+/** Filters for stroke events (the world-based ones — aim, overhead gh — do not apply: depth is the problem). */
+function filterStrokeEvents(t, S, evs, kicks) {
+  const C = CONFIG.straight, H = CONFIG.hook;
+  return evs.filter((p) => {
+    if (kneeUp(t, S, p.tPeak)) return false;                  // balance while a knee is up
+    if (kicks.some((k) => overlaps(k.tStart, k.tEnd, p.tPeak - H.kickClear, p.tPeak + H.kickClear))) return false;
+    // the overhead test (world gh) stays for punches; it must not remove a stroke-confirmed straight (ANALYSIS-9)
+    if (p.type === 'punch' && S.gh[p.side][p.iPeak] > C.overheadGh) return false;
+
+    if (!p.returned && kicks.some((k) => p.tPeak >= k.tStart - C.kickHold && p.tPeak <= k.tEnd)) return false;
+    return true;
+  });
+}
+
+/** Fill a stroke event with the fields the rules and metrics read (world values best-effort). */
+function decorateStroke(t, S, IA, e) {
+  const s = e.side, i = e.iPeak;
+  const at = (a) => median([a[i - 1], a[i], a[i + 1]].filter((v) => v !== undefined));
+  Object.assign(e, {
+    limb: 'arm', src: '2d', speed: e.vpk,
+    peak: maxOver(t, S.rawElbow[s], e.tPeak - 0.1, e.tPeak + 0.1).value,
+    depth: S.armDepth[s][i], faAz: at(S.faAz[s]), faElev: at(S.faElev[s]), faIn: at(S.faIn[s]),
+    imgElbow: maxOver(t, IA.arm[s].elbow, e.tPeak - 0.05, e.tPeak + 0.05).value,
+    fsDrop: foreshortened(t, IA, s, e.tPeak).drop,
+    inPlane: inPlaneAt(t, IA, s, e.tPeak),
+    aim: S.aim[s][i], peakRaise: S.raise[s][i], base: NaN,
+  });
+  if (e.iEnd < 0) e.iEnd = i;
+  return e;
+}
+
+/** Image arm length at the apex (max over ± 0.05 s) as a share of the arm's full image length. */
+function inPlaneAt(t, IA, side, tp) {
+  const A = IA.arm[side];
+  return maxOver(t, A.len, tp - 0.05, tp + 0.05).value / A.lenFull;
+}
+
+/** Image corroboration for a world-only arm event: a foreshortening pulse of the image arm length. */
+function foreshortened(t, IA, side, tp) {
+  const C = CONFIG.stroke, Lg = IA.arm[side].len;
+  const base = medianOver(t, Lg, tp - C.fsFrom, tp - C.fsTo);
+  const mn = maxOver(t, Lg.map((v) => -v), tp - C.fsWin, tp + C.fsWin);
+  if (!(base > 0) || mn.index < 0) return { ok: false, drop: NaN };
+  const drop = 1 + mn.value / base;               // share lost: 1 − min / base
+  const rec = maxOver(t, Lg, t[mn.index], t[mn.index] + C.fsRecover).value;
+  return { ok: drop >= C.fsDrop && rec >= C.fsBack * base, drop };
 }
 
 /**
@@ -1030,9 +1510,15 @@ function judgeArm(ev, t, S, kind) {
       if (back > limit && !returnLow) fault('return_slow', back, r3(limit), [J.wrist[s]]);
     }
     // extension: not judged when the arm points at the camera (foreshortened elbow reads low)
-    if (!(ev.depth >= CONFIG.arm.depthMax)) {
+    // round 10: and only when the image shows the arm in the image plane at the apex (pointing at the lens, both
+    // the world and the image elbow under-read: user2 clip A jabs read 0.70–0.85 TL against 0.86–0.99 at 45°)
+    if (!(ev.depth >= CONFIG.arm.depthMax) && !(ev.inPlane < CONFIG.stroke.inPlane)) {
       judged.push('extension');
-      if (ev.peakElbow < R.extensionMin) fault('extension', ev.peakElbow, R.extensionMin, [J.elbow[s]]);
+      // round 9: a fault only when the image agrees the arm stayed bent (world elbows read 105–144° on crosses
+      // whose image angle is 150–176° when the camera is low and tilted)
+      if (ev.peakElbow < R.extensionMin && !(ev.imgElbow >= CONFIG.stroke.imgElbowMax)) {
+        fault('extension', ev.peakElbow, R.extensionMin, [J.elbow[s]]);
+      }
     }
     // rotation (cross)
     if (kind === 'cross') {
@@ -1240,7 +1726,7 @@ export function analyze(frames, opts) {
   const drill = ['free', 'straight', 'hook', 'front_kick', 'round_kick'].includes(o.drill) ? o.drill : 'free';
   const stanceOpt = ['auto', 'orthodox', 'southpaw'].includes(o.stance) ? o.stance : 'auto';
   try {
-    return run(frames, drill, stanceOpt);
+    return run(frames, drill, stanceOpt, fin(o.aspect) && o.aspect > 0 ? o.aspect : CONFIG.stroke.defaultAspect);
   } catch (err) {
     // Never throw: an internal failure reports as "nothing found" on whatever we know.
     const res = emptyResult(drill);
@@ -1250,7 +1736,7 @@ export function analyze(frames, opts) {
   }
 }
 
-function run(frames, drill, stanceOpt) {
+function run(frames, drill, stanceOpt, aspect) {
   const res = emptyResult(drill);
   const warnings = res.meta.warnings;
   const fr = cleanFrames(frames);
@@ -1310,8 +1796,75 @@ function run(frames, drill, stanceOpt) {
   Object.assign(res.meta, { stance: st.stance, stanceSource: st.source, leadSide });
 
   // ---- detection
-  const kicks = legsVisible ? detectKicks(t, S, D) : [];
-  const arms = detectArms(t, S, drill, kicks);
+  // Image arm data first: it also tells when he is walking to or from the phone (no events peak there).
+  const IA = imageArms(t, imagePoints(fr, aspect));
+  const kicks = legsVisible ? detectKicks(t, S, D).filter((k) => !IA.unsteady[k.iPeak]) : [];
+  // Arm strikes: image strokes first; the world-landmark detector only for what the image cannot show
+  // (a straight thrown straight at the camera), and only when the image corroborates it.
+  const strokeEvs = filterStrokeEvents(t, S, strokeArms(t, IA, drill), kicks).map((e) => decorateStroke(t, S, IA, e));
+  const worldEvs = detectArms(t, S, drill, kicks).filter((e) => {
+    if (strokeEvs.some((x) => Math.abs(x.tPeak - e.tPeak) <= CONFIG.stroke.worldClear)) return false;
+    if ((IA.candidates || []).some((x) => Math.abs(x - e.tPeak) <= CONFIG.stroke.worldClear)) return false;
+    const L = IA.arm[e.side].len, [a, b] = range(t, e.tPeak - CONFIG.stroke.fsFrom, e.tPeak + CONFIG.stroke.fsRecover);
+    let seen = 0;
+    for (let i = a; i <= b; i++) if (fin(L[i])) seen++;
+    if (seen < 3) return true;      // no image of this arm here: nothing to corroborate with, keep the world event
+    const fs = foreshortened(t, IA, e.side, e.tPeak);
+    e.fsDrop = fs.drop;
+    if (fs.ok) return true;
+    // or the image reach of that arm rises (the wrist moves away from its shoulder), or the image shows this arm
+    // making a stroke at that time that was not read as a strike by itself
+    const C = CONFIG.stroke, R2 = IA.arm[e.side].r;
+    const lo = minOver(t, R2, e.tPeak - C.corrBefore, e.tPeak), hi = maxOver(t, R2, e.tPeak - 0.1, e.tPeak + C.corrAfter).value;
+    e.imgReachRise = hi - lo;
+    if (hi - lo >= C.corrReach) return true;
+    if (e.type === 'hook') {
+      // a hook moves the wrist a long way around the shoulder; in the image that can split into short strokes,
+      // so a world hook is corroborated by the wrist's total image path around its tPeak
+      const A = IA.arm[e.side], [a, b] = range(t, e.tPeak - C.corrWin, e.tPeak + C.corrAfter);
+      let path = 0;
+      for (let i = a + 1; i <= b; i++) { const d = Math.hypot(A.qx[i] - A.qx[i - 1], A.qy[i] - A.qy[i - 1]); if (fin(d)) path += d; }
+      e.imgPath = path;
+      if (path >= C.corrPath) return true;
+    }
+    // (for a hook, whose wrist circles the shoulder, any direction; for a straight, away from the shoulder)
+    return (IA.strokes?.[e.side] || []).some((k) => !k.used && k.L >= C.corrL && (e.type === 'hook' || k.rho >= C.corrRho) &&
+      k.t1 >= e.tPeak - C.corrWin && k.t0 <= e.tPeak + C.corrWin);
+  });
+  for (const e of worldEvs) {
+    e.src = '3d';
+    e.imgElbow = maxOver(t, IA.arm[e.side].elbow, e.tPeak - 0.05, e.tPeak + 0.05).value;
+    e.inPlane = inPlaneAt(t, IA, e.side, e.tPeak);
+  }
+  // Live mode calls analyze() on a sliding window and announces an event once it ends; it never withdraws one.
+  // So an event a later frame could still remove is withheld: a world-only arm event until its tPeak is more than
+  // worldClear (+ margin) before the last frame and after the first (a stroke event inside ± worldClear, cut off
+  // at either end of a sliding window, would remove it: clip A 17.40 s in the window from 16.57 s), and no
+  // event in the first rateHalf of the input (steadiness cannot be judged yet: the walk-in).
+  const LW = CONFIG.stroke, tLast = t[n - 1];
+  const settled = (e) => e.tPeak >= t[0] + LW.rateHalf &&
+    (e.src !== '3d' || (e.tPeak <= tLast - LW.worldClear - LW.settleMargin && e.tPeak >= t[0] + LW.settleStart));
+  // An arm flung to start a spin is not a strike: drop an arm event while the shoulders turn on past what a
+  // strike reaches (≥ spinTurn° from their yaw spinBefore s before the peak, up to spinAfter s after it), and
+  // withhold it while the last frames are still turning fast beyond strike range (live: the kick is not known yet).
+  // Measured: strikes turn 41–99° and come back; spin starts reach 140–298° within 0.2–0.5 s.
+  const turning = (e) => {
+    const Y = S.shYaw, [a] = range(t, e.tPeak - LW.spinBefore, e.tPeak);
+    if (!fin(Y[a])) return false;
+    const y0 = Y[a], [, b] = range(t, e.tPeak - LW.spinBefore, e.tPeak + LW.spinAfter);
+    let mx = 0;
+    for (let i = a; i <= b; i++) if (fin(Y[i])) mx = Math.max(mx, Math.abs(Y[i] - y0));
+    if (mx >= LW.spinTurn) return true;
+    if (tLast >= e.tPeak + LW.spinAfter) return false;
+    // still open: the last frames turning fast and already beyond strike range
+    const [c] = range(t, tLast - LW.spinRateWin, tLast);
+    const yN = Y[n - 1], yC = Y[c];
+    if (!fin(yN) || !fin(yC) || t[n - 1] - t[c] < 1e-3) return false;
+    const rate = (Math.abs(yN - y0) - Math.abs(yC - y0)) / (t[n - 1] - t[c]);
+    return Math.abs(yN - y0) >= LW.spinOpenTurn && rate >= LW.spinOpenRate;
+  };
+  const arms = [...strokeEvs, ...worldEvs].filter((e) => !IA.unsteady[e.iPeak] && settled(e) && !turning(e))
+    .sort((p, q) => p.tPeak - q.tPeak);
 
   // An arm strike inside one's own spinning kick is the arms flying in the turn (no spinning backfist here).
   const KC = CONFIG.kick;
@@ -1380,6 +1933,14 @@ function run(frames, drill, stanceOpt) {
       }
       out = judgeKick(ev, t, S, kind);
     }
+    if (ev.limb === 'arm') {
+      // round 9: where the event came from and the stroke numbers behind it
+      const m = ev.metrics;
+      m.src = ev.src || '3d';
+      if (ev.src === '2d') Object.assign(m, { rhoOut: r3(ev.rhoOut), rhoBack: r3(ev.rhoBack), strokeL: r3(ev.L), vpk: r1(ev.vpk), outDir: r1(ev.outDir), outSide: r3(ev.outSide), outEndX: r3(ev.outEndX), outStartX: r3(ev.outStartX) });
+      if (fin(ev.imgElbow)) m.imgElbow = r1(ev.imgElbow);
+      if (fin(ev.fsDrop)) m.fsDrop = r3(ev.fsDrop);
+    }
     for (const r of out.judged) stat(r).applicable++;
     for (const f of out.faults) {
       const s = stat(f.rule);
@@ -1401,9 +1962,12 @@ function run(frames, drill, stanceOpt) {
   const RC = CONFIG.round;
   const t0 = t[0], tN = t[n - 1];
   const active = union(raw.map((ev) => [Math.max(t0, ev.tPeak - RC.activePad), Math.min(tN, ev.tPeak + RC.activePad)]));
-  const activeSeconds = active.reduce((a, r) => a + r[1] - r[0], 0);
-  res.guard.activeSeconds = r3(activeSeconds);
   const wts = frameWeights(t);
+  // walking to or from the phone is not active time (and counts toward neither guard nor stance)
+  let walking = 0;
+  for (let i = 0; i < n; i++) if (IA.unsteady[i] && inAny(active, t[i])) walking += wts[i];
+  const activeSeconds = Math.max(0, active.reduce((a, r) => a + r[1] - r[0], 0) - walking);
+  res.guard.activeSeconds = r3(activeSeconds);
   const kickWin = raw.filter((e) => e.limb === 'leg');
   const roundVals = {};
 
@@ -1414,7 +1978,7 @@ function run(frames, drill, stanceOpt) {
       .map((e) => [e.tStart - RC.armBefore, e.tEnd + RC.armAfter]);
     let tot = 0, down = 0;
     for (let i = 0; i < n; i++) {
-      if (!inAny(active, t[i]) || inAny(excl, t[i]) || !fin(S.gh[s][i])) continue;
+      if (IA.unsteady[i] || !inAny(active, t[i]) || inAny(excl, t[i]) || !fin(S.gh[s][i])) continue;
       tot += wts[i];
       if (S.gh[s][i] < RC.guardDownGh) down += wts[i];
     }
@@ -1431,7 +1995,7 @@ function run(frames, drill, stanceOpt) {
     const widths = [];
     for (let i = 0; i < n; i++) {
       const w = S.stanceW[i];
-      if (!inAny(active, t[i]) || inAny(excl, t[i]) || !fin(w)) continue;
+      if (IA.unsteady[i] || !inAny(active, t[i]) || inAny(excl, t[i]) || !fin(w)) continue;
       samples++;
       widths.push(w);
       tot += wts[i];
